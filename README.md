@@ -1,64 +1,93 @@
-# Orca Desktop Pet 🫍
+# Orca Pet 🫍
 
-> This orca was a desktop pet built for fun, because of my love for orcas.
+An orca and three bunnies that live on your Windows desktop. They swim and hop about on a see-through
+overlay that lets your clicks pass, do tricks, show your Spotify music and can chat with you through a
+free AI that runs on your own computer.
 
-A small 3D orca that swims across your desktop on a transparent, click-through overlay.
-She rests in the corners while you work, rolls now and then, and carries a Spotify card
-when you click her.
+> **Based on [Orca Desktop Pet](https://github.com/unihemisphericorca/orca-desktop-pet) by [Rachel](https://github.com/unihemisphericorca).**
+> The orca, her models, tricks and personality are Rachel's work. This copy has been changed: it runs on
+> Windows, uses Ollama for the chat, and adds bunnies and more. See [CREDITS.md](CREDITS.md).
 
 ![The realistic orca model](docs/screenshot.png)
 
-> **Tested (1.7.0, Electron 45) on one Intel MacBook Pro, macOS 26, two monitors side by side:** the
-> menu actions, reminders, focus timer and screen crossing run without errors, and the built Mac app starts.
-> Not tested: a real full-length focus session, open at login, Windows, other Macs, and long running.
+![The three bunnies](docs/bunnies.png)
 
-## Talking to her
+## Start in one minute (Windows)
 
-Press **Control + Option + T** (or the menu, **Talk to her**) and type. She answers through her echo field, with her mood. She talks to her own small Hermes running in Docker on your Mac, which can only chat: no files, no commands, no tools. The first time, use the menu, **Connect her mind**, and pick the `.env.orca` file from your Hermes folder; macOS keeps the key encrypted. Nothing you say is saved by the pet.
+1. Download **`OrcaPet.exe`** from [Releases](../../releases/latest).
+2. Put it in a folder of its own. It keeps its settings next to itself.
+3. Double-click it. The first start takes a little longer.
+4. Windows may say it protected your PC, because the app is not signed: **More info**, then **Run anyway**.
 
-## Music by asking
+An orca appears, and a small orca icon sits by the clock. Right-click either one for the menu.
+To close her: **Quit Orca** in the menu.
 
-With Spotify connected, say or type **"play some music"**, **"pause the music"**, **"skip this song"**, **"previous song"**, **"volume up"** or **"turn it down"**. If Spotify is closed, "play" opens it. Picking a particular song or artist is not supported yet. These are handled by the app itself and never sent to her brain. Controlling playback needs Spotify Premium. In a spoken conversation, headphones help: music from the speakers can be mistaken for you talking.
+That is all you need for the pets. Chat, voice and Spotify are extras, below.
 
-## Asking in your own words
+## Run it from the code instead
 
-When what you say is not one of the fixed phrases, her brain works out what you meant and the app does it: music and volume, **"play my chill playlist"** or **"change the playlist"**, **"swim to the middle of my laptop"**, **"go to sleep"**, **"dance"**, **"come here"**, **"have a look and give me ideas"** (you still see the preview first). While you talk to her she wakes and turns to you. For playlists, use **Reconnect Spotify…** once so she may read your playlist names. The names stay on your computer. Her brain can still miss a request now and then; say it again more simply.
+1. Install **Node.js 22.12 or newer** from <https://nodejs.org> (LTS).
+2. On this page press **Code**, then **Download ZIP**, and unzip it.
+3. Open the folder, click the address bar, type `powershell` and press Enter.
+4. Install the parts it needs (about 500 MB, into this folder only):
+   ```powershell
+   npm.cmd install
+   ```
+5. Start it:
+   ```powershell
+   npm.cmd start
+   ```
 
-## What she remembers
+After the first time you can right-click `toggle-orca.ps1` and choose **Run with PowerShell**. It starts
+the orca, and closes her if you run it again.
 
-She remembers only what you approve. Say **"remember that my cat is called Miso"** and she asks first. She may also offer to remember something lasting you told her (a name, a goal); you can say no, and after three refusals she stops offering.
+To make your own `OrcaPet.exe` in the `dist` folder: `npm.cmd run dist:win`.
 
-- Kept in one file on your Mac, in her own folder (`memory/memories.json`). Up to 40 short facts.
-- Passwords, keys and card numbers are refused.
-- Menu, **Her memories…**: read everything she knows, forget one, or forget everything.
-- It is given to her as plain facts before each chat. It is never sent anywhere except her own local Hermes.
+## Chat (optional, free)
 
-## Her voice
+The chat runs on your computer with [Ollama](https://ollama.com). There is no account and no key.
 
-She can speak her replies and listen to you. Everything runs on your Mac; nothing you say leaves it except the words that go to her own Hermes (see above).
+1. Install Ollama from <https://ollama.com/download>.
+2. Download a brain. This is a 5.2 GB download:
+   ```powershell
+   ollama pull qwen3:8b
+   ```
+3. Quit the orca and start her again.
+4. Press **Ctrl + Alt + T** and type.
 
-1. In the pet's folder, run `npm run voice:install`. It lists the three files (about 140 MB: speaking, listening, and knowing when you stop talking), asks first, checks each against a fixed checksum, and installs them into the app's data folder. Restart the pet.
-2. Menu, **Speak her replies**, turns her voice on or off.
-3. Press **Control + Option + V** once to start a conversation, and just talk. She listens, answers aloud, then listens again. macOS asks once for microphone access. Her aura and waves show while she listens (macOS also shows its orange microphone dot); the microphone is closed while she speaks.
-4. To end: press the keys again, say **"bye"** or **"stop listening"**, or stay quiet. She also stops after 10 minutes or if you hide her. To cut her off mid-sentence, press the keys.
+| Menu, Brain | Model | Download |
+| --- | --- | --- |
+| Fast (8b), the one it starts with | `qwen3:8b` | 5.2 GB |
+| Smart (30b) | `qwen3:30b-a3b-instruct-2507-q4_K_M` | 18.6 GB, needs a lot of memory |
+| Off | none | Frees the memory |
 
-The sound is never saved. Speaking and listening each use a background worker, so she never freezes while thinking.
+The brain is loaded when the orca starts and uses several GB of memory, so choose **Off** if you don't chat.
+The first answer can be slow while it loads. Each bunny has its own personality: Snow, Cocoa and Ash.
 
-## Letting her look at your screen
+You can also ask for things in your own words: "play some music", "come here", "dance", "go to sleep".
 
-Only when you ask. Press **Control + Option + L** to show her the window you were just using, or use the menu (**Look at this window…** or **Look at my whole screen…**).
+## Voice (optional, free)
 
-1. macOS asks once for Screen Recording. Allow it.
-2. A window shows the picture and the words she read. Anything that looks like a password, key or card number is replaced with `[hidden]`. Edit or delete anything, and change your question.
-3. Press **Send to her**. Only that text is sent, never the picture, and nothing is kept.
+She can read her answers aloud and listen to you. It all runs on your computer and no sound is saved.
 
-She refuses password managers, private windows, and sign-in or payment pages.
+1. Follow the first four steps of **Run it from the code instead**.
+2. In that folder:
+   ```powershell
+   npm.cmd run voice:install
+   ```
+   It lists the files (about 140 MB), asks first, and checks each one.
+3. Start the orca again. The voice works in `OrcaPet.exe` too.
+4. Press **Ctrl + Alt + V** once and talk. Say "bye", or press it again, to stop.
 
-**Keeping permissions between rebuilds:** an unsigned app looks like a new app to macOS after every build, so it asks again. Run `bash tools/make-signing-cert.sh` once (makes a certificate only your Mac trusts), then build with `CSC_NAME="Orca Pet Local" npm run app:mac:signed`.
+The installer brings the KittenTTS voices. The menu also lists Kokoro and Pocket TTS; those stay grey
+unless you add their files yourself.
 
 ## Skins
 
-Right-click the orca (or use the menu bar icon) → **Skin**. Your choice is remembered.
+Menu, **Skins…** opens a window with everyone.
+
+- Click one to switch. Press **+** to bring out another at the same time (three at most), **−** to put it away.
+- Drag a skin to change the order.
 
 | Skin | Look |
 | --- | --- |
@@ -67,15 +96,32 @@ Right-click the orca (or use the menu bar icon) → **Skin**. Your choice is rem
 | Hologram | Translucent cyan and violet with scanlines |
 | ASCII code | Drawn out of live terminal characters |
 | Glass | See-through blown glass with bright edges, glints and frosted markings |
+| White, brown and grey bunny | Small drawn bunnies that live along the bottom of the screen |
 
-Her mouth stays shut while she swims. Click her and she faces you, opens her mouth and tilts
-her head from side to side; click again and she closes it and swims off.
+Bunnies float up with a balloon or a bubble. Click it to pop it. A long fall leaves them dizzy.
+With a brain on, pets that are out together walk over to each other and have short chats.
 
-She also swims into the distance and back, and tips her nose up or down as she climbs or dives.
+## Controls
 
-## Orca actions
+| Do this | What happens |
+| --- | --- |
+| Click | She turns to you; the music card appears if a song is playing |
+| Click again | She swims off |
+| Double click | Barrel roll |
+| Right click | Menu |
+| Click and drag | Move her |
+| **Ctrl** + mouse wheel over a pet | Make it larger or smaller, from half to double size |
+| **Ctrl + Alt + O** | Hide or show everyone |
+| **Ctrl + Alt + T** | Type to her |
+| **Ctrl + Alt + V** | Talk to her |
+| **Ctrl + Alt + L** | Let her look at the window you were using |
 
-Right-click her → **Actions**, grouped into Swim, Tricks, Expressions and Rest. Expressions also has **Echo message (preview)**, which shows how her words will look: rings of light like sound underwater, with the words floating inside. Nothing speaks through it yet.
+If the wheel does nothing, turn on **Scroll inactive windows when hovering over them** in Windows mouse settings.
+
+## Actions
+
+Menu, **Actions**. The orca's list has Swim, Tricks, Expressions and Rest. The bunnies have their own:
+run, jump, flip, cartwheel, handstand, wave, bow, laugh, think and more.
 
 | Action | What real orcas are doing |
 | --- | --- |
@@ -89,12 +135,8 @@ Right-click her → **Actions**, grouped into Swim, Tricks, Expressions and Rest
 | Chase a fish | Hunting |
 | Nap | Resting one half of the brain at a time |
 
-**Two monitors:** she swims across, showing on both screens at once. Drag her to the shared edge, or choose **Actions → Swim to the other screen**.
-She also visits on her own now and then.
-
-Also: explore, sprint, glide, circle, figure-eight, dive, ascend, double spin, corkscrew, backflip,
-frontflip, dance, greet, happy, shy, yawn, proud, sulk, float, stretch and wake up.
-The actions are silent.
+**Two monitors:** the main pet can cross to the other screen. Drag it to the shared edge, or choose
+**Go to the other screen** (the orca's says **Swim to the other screen**).
 
 ## Moods
 
@@ -108,7 +150,7 @@ On by default (menu → **Moods**).
 
 ## Follow my pointer
 
-Menu → Actions → Swim → **Follow my pointer**. She reacts like a desktop pet:
+Menu → Actions → **Follow my pointer**. The orca reacts like this; bunnies run after it along the ground:
 
 | You | She |
 |---|---|
@@ -124,8 +166,8 @@ She stays on the screen she is on.
 
 ## Focus timer
 
-Menu → **Focus timer** → 15, 25 or 50 minutes. She goes to a corner and naps, and the minutes left
-show beside her menu bar icon. When time is up she celebrates, then reminds you to take a break.
+Menu → **Focus timer** → 15, 25 or 50 minutes. She goes to a corner and naps. When time is up she
+celebrates, then reminds you to take a break.
 
 ## Reminders
 
@@ -133,90 +175,18 @@ Every 45 minutes (change or turn off under menu → **Reminders**) she stops, lo
 tilts her head and thinks about water, posture and a break. **Click her** and she swims on.
 No reminders during a focus session, and being away for 5 minutes restarts the countdown.
 
-## Hide her quickly
+## What she remembers
 
-Press **Control + Option + O** to hide or show her, before a meeting or screen share.
+Only what you approve. Say **"remember that my cat is called Miso"** and she asks first. Up to 40 short
+facts are kept in one file on your computer (`memory/memories.json`). Passwords, keys and card numbers are
+refused. Menu, **Her memories…** shows everything and lets you forget it.
 
-## Controls
+## Letting her look at your screen
 
-| Action | What happens |
-| --- | --- |
-| Click | She faces you, opens her mouth and tilts her head; the music card appears if a song is playing |
-| Click again | She swims off |
-| Right click | Menu: actions, skin, performance, hide, quit |
-| Double click | Barrel roll |
-| Click and drag | Move her; she rests where you drop her for a while |
-| Menu bar / tray icon | Choose a skin, hide (focus mode), settings folder, Spotify, quit |
-
-## Make a normal Mac app
-
-In the project folder (after `npm install`):
-
-```bash
-npm run app:mac
-```
-
-Drag `dist/mac/Orca Pet.app` into Applications and open it. In her menu, tick **Open at login** if you
-want her to start with your Mac. The app is not signed, so it is for your own computer. It keeps its
-own settings: use **Open settings folder** to find where `spotify.json` goes. Build again after updating.
-The first build may download a small icon tool from electron-builder.
-
-## Start her on a Mac, step by step
-
-1. **Install Node.js 22.12 or newer** from <https://nodejs.org> (LTS). Check it in Terminal:
-   ```bash
-   node -v
-   ```
-2. **Download the project:**
-   ```bash
-   git clone https://github.com/unihemisphericorca/orca-desktop-pet.git
-   ```
-3. **Go into the folder:**
-   ```bash
-   cd orca-desktop-pet
-   ```
-4. **Install the building blocks** (into this folder only; needs internet the first time):
-   ```bash
-   npm install
-   ```
-   `npm` may report vulnerabilities, mostly because Electron 33 is old. Upgrading is on the
-   to-do list; do it before sharing builds with anyone.
-5. **Wake her up:**
-   ```bash
-   npm start
-   ```
-   She has no Dock icon. Look for the small orca in the **menu bar**.
-6. **Put her to sleep:** menu bar orca → **Quit Orca** (or press Ctrl+C in Terminal).
-
-### Make it a normal app (no Terminal needed afterwards)
-
-```bash
-npm run dist:mac
-```
-
-On an Intel Mac the app is `dist/mac/Orca Pet.app` (`dist/mac-arm64/` on Apple silicon).
-Drag it into **Applications** and open it. To start her at login: **System Settings →
-General → Login Items → +**.
-
-An app you build yourself normally opens straight away. If macOS blocks a copy that came
-from somewhere else, use **System Settings → Privacy & Security → Open Anyway**.
-No Accessibility permission is needed.
-
-## Windows
-
-Download `OrcaPet.exe` from [Releases](../../releases) and double-click it. SmartScreen may
-warn because the app is unsigned: **More info → Run anyway**. Quit from the tray icon.
-
-## If something goes wrong
-
-| What you see | What to try |
-| --- | --- |
-| `command not found: npm` | Install Node.js, then open a new Terminal window |
-| Nothing appears | Check the menu bar icon is not set to hide her; read `orca.log` |
-| `npm start` fails | Run `npm install` again and read the first error line |
-
-`orca.log` is in the project folder when run from source, and in
-`~/Library/Application Support/Orca Pet/` for the built Mac app.
+Only when you ask, with **Ctrl + Alt + L** or the menu. Windows reads the words on your own computer, and you
+see them before anything is sent. Things that look like a password, key or card number are hidden, and you can
+edit or delete the rest. Only the text goes to Ollama on your computer; the picture is deleted. She refuses
+password managers, private windows, and sign-in or payment pages.
 
 ## Spotify (optional)
 
@@ -252,9 +222,8 @@ app — anyone can unzip an `.exe`, so shipping a secret in it would leak it.
 
 ### Step 3 — Tell the app your Client ID
 
-Create a file named **`spotify.json`**. On Windows put it in the **same folder as
-`OrcaPet.exe`**; for the built Mac app put it in `~/Library/Application Support/Orca Pet/`
-(menu bar → **Open settings folder**); from source put it in the project folder (the one with `package.json`):
+Create a file named **`spotify.json`**. Put it in the **same folder as `OrcaPet.exe`**, or, when you run it
+from the code, in the project folder (the one with `package.json`). Menu → **Open settings folder** opens the right one:
 
 ```json
 {
@@ -294,31 +263,48 @@ To revoke, use tray → **Disconnect Spotify**, and remove the app at
 | Card says "Reconnect needed" | The refresh token expired or was revoked — Disconnect, then Connect again |
 | Nothing visible happens | A dialog now explains the failure, and `orca.log` next to the exe has the details |
 
+## If something goes wrong
+
+| What you see | What to try |
+| --- | --- |
+| Nothing appears | Look for the orca icon by the clock, perhaps under the **^** arrow, and check **Hide orca** is off |
+| "I cannot start Ollama" | Install Ollama, then start the orca again |
+| "That brain is not in Ollama" | Run the `ollama pull` line above, or pick another brain in the menu |
+| `npm` is not recognised | Install Node.js, then open a new PowerShell window |
+| `npm.cmd start` fails | Run `npm.cmd install` again and read the first error line |
+
+There is a log, `orca.log`, next to `OrcaPet.exe` or in the project folder.
+
+## What was tested
+
+- Windows 11, with one and two screens.
+- **Not tested:** a Mac with these changes, Windows 10, and other computers. Rachel's
+  [original](https://github.com/unihemisphericorca/orca-desktop-pet) is made for the Mac.
+
+## Known limits
+
+- She floats above full-screen apps, so hide her before presenting or sharing your screen.
+- The app is not signed, so Windows warns on the first start.
+
 ## What is in the folder
 
 ```
-src/main/       the desktop window, menu bar icon, Spotify (runs in Node)
-src/renderer/   the orca herself: page, 3D drawing, swimming logic
+src/main/       the window, menu, chat, voice, Spotify (runs in Node)
+src/renderer/   the pets: page, drawing, movement, the Skins window
 assets/         the two 3D models and icons
-tools/          model shrinking, Blender preview and debugging scripts
-docs/           how it works, development log, screenshot
+tools/          voice installer, model and icon scripts
+docs/           how it works and Rachel's development log
 ```
 
-Want to understand or change her? Read **[How it works](docs/HOW-IT-WORKS.md)**.
+Rachel's **[How it works](docs/HOW-IT-WORKS.md)** explains the original orca.
 
 ## Credit and licence
 
-Created by **Rachel** ([unihemisphericorca](https://github.com/unihemisphericorca)).
-**If you use this project or build on its idea, please credit the author:**
+The original was created by **Rachel** ([unihemisphericorca](https://github.com/unihemisphericorca)).
+Changes by [DylanLim20](https://github.com/DylanLim20), built with the help of Claude (Anthropic).
+**If you use this project or build on it, please credit the author:**
 
 > Based on Orca Desktop Pet by Rachel (https://github.com/unihemisphericorca/orca-desktop-pet)
 
 Reusing the code or creative work requires that credit: see [LICENSE](LICENSE).
-Tools used, with thanks: [NOTICE.md](NOTICE.md) (Hi3D, Claude, Three.js, Electron and more).
-
-## Known limits
-
-- One monitor only (the primary one).
-- The jaw is moved by code, not bones, so the mouth corners may look soft.
-- She floats above full-screen apps, so hide her before presenting or screen sharing.
-- Unsigned build, so macOS or Windows may warn on first launch.
+What changed: [CREDITS.md](CREDITS.md). Tools used, with thanks: [NOTICE.md](NOTICE.md).

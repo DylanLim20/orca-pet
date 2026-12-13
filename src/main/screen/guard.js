@@ -12,8 +12,9 @@ const PRIVATE_TITLE = /\b(private browsing|incognito|inprivate|private window)\b
 const SENSITIVE_TITLE = /\b(sign in|log in|login|password|passcode|2fa|two-factor|verification code|checkout|payment|credit card|bank)\b/i;
 
 function guardedWindow(w) {
-  if (GUARDED_APPS.some((r) => r.test(w.owner))) return 'password manager';
-  if (PRIVATE_TITLE.test(w.name)) return 'private window';
+  if (GUARDED_APPS.some((r) => r.test(w.owner) || r.test(w.proc || ''))) return 'password manager';
+  // on Windows, Chrome says it on its profile button (badge), and "unsure" means she could not check
+  if (w.unsure || PRIVATE_TITLE.test(w.name) || PRIVATE_TITLE.test(w.badge || '')) return 'private window';
   if (SENSITIVE_TITLE.test(w.name)) return 'sign-in or payment page';
   return null;
 }

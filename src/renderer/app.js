@@ -10,6 +10,9 @@ import { createSkins } from './skins.js';
 import { createFx } from './fx.js';
 import { ACTIONS } from './actions.js';
 import { createEcho } from './echo.js';
+import { createBunny } from './bunny.js';
+import { createProps, createStars, propSpot, onProp, propBox, PROP_MIDDLE } from './props.js';
+import { PEOPLE_ACTIONS, PEOPLE_OWN, KIND_OF } from './people-actions.js';
 
 const canvas = document.getElementById('c');
 let W = window.innerWidth;
@@ -54,6 +57,7 @@ const headPoint = new THREE.Vector3();
 
 // ---------------------------------------------------------------- model and skins
 let basePx = 0;
+let zoom = 1;                  // how large you made this one, with Ctrl and the mouse wheel
 let currentSkin = 'realistic';
 function fitScale() {
   const camDist = camera.position.length();
@@ -61,7 +65,7 @@ function fitScale() {
   const worldPerPx = (visibleH * camera.aspect) / W;
   // decided once, so she keeps her size when she moves to a different screen
   basePx = basePx || Math.max(160, Math.min(380, W * 0.185));
-  const targetPx = basePx;
+  const targetPx = basePx * zoom;
   pivot.scale.setScalar((targetPx * worldPerPx) / window.__bodyLen);
   return targetPx;
 }
@@ -75,13 +79,43 @@ const skins = createSkins(uniforms, (box) => {
     root.add(pivot);
   }
   box.getCenter(skins.group.position).negate();
-  HALF_LEN = fitScale() / 2;
+  measure();
   layoutCorners();
   window.__orcaReady = true;
 });
 
-function setSkin(name) {
+// The bunnies are drawn flat, and borrow the orca's way of moving. `flat` is the one showing,
+// or null while it is an orca.
+const bunny = createBunny(document.getElementById('stage'));
+const drawProp = createProps(document.getElementById('stage'));
+const drawLoose = createProps(document.getElementById('stage'));      // an umbrella you took, or something that popped
+const drawStars = createStars(document.getElementById('stage'));
+let flat = null;
+let emptied = false;           // the 3D canvas has been wiped since the flat one took over
+// nothing in 3D to draw for a flat pet, so its canvas takes next to no memory
+const fitCanvas = () => renderer.setSize(flat ? 2 : W, flat ? 2 : H, false);
+function measure() {
+  const orca = fitScale();
+  HALF_LEN = (flat ? flat.tall * flat.wide * zoom : orca) / 2;
+  HALF_HGT = (flat ? flat.tall / 2 : 95) * zoom;
+}
+
+function setSkin(name, size) {
+  zoom = size || 1;
   currentSkin = name;
+  flat = name.startsWith('bunny-') ? bunny : null;
+  if (flat === bunny) bunny.wear(name);
+  bunny.show(flat === bunny);
+  skins.group.visible = !flat;
+  emptied = false;
+  fitCanvas();
+  if (flat) {                  // no orca model to load
+    if (!pivot) { window.__bodyLen = bodySize.z; pivot = new THREE.Group(); pivot.add(skins.group); root.add(pivot); window.__orcaReady = true; }
+    measure();
+    layoutCorners();
+    return Promise.resolve(flat.ready);
+  }
+  if (pivot) { measure(); layoutCorners(); }
   return skins.set(name).catch((err) => { window.__orcaError = String(err); console.error('skin failed', String(err)); });
 }
 if (window.pet && window.pet.onSkin) window.pet.onSkin(setSkin);
@@ -89,7 +123,8 @@ if (window.pet && window.pet.onSkin) window.pet.onSkin(setSkin);
 // a "mirror" window only draws what the main window tells it to, on the other screen
 const query = new URLSearchParams(location.search);
 const MIRROR = query.has('mirror');
-const loaded = setSkin(query.get('skin') || 'realistic');
+const SHOT = query.has('shot');          // only takes the pictures for the Skins pop-up
+let loaded;                  // set below, once everything it needs exists
 
 // ---------------------------------------------------------------- motion model
 const now = () => performance.now() / 1000;
@@ -121,10 +156,11 @@ const TURN_RATE = 1.25;  // rad/s — a 180 takes ~2.5 s
 // Rest anchors sit just far enough in that her nose and flukes stay on screen, so she
 // really rests in a corner and leaves the middle for your work.
 let HALF_LEN = 125;            // px, half her visible length (set once the model loads)
-const HALF_HGT = 95;
+let HALF_HGT = 95;
 let CORNERS = [];
 function layoutCorners() {
   const x = HALF_LEN + 24, y = HALF_HGT + 40;
+  if (flat) { CORNERS = [{ x: W - x, y: H - HALF_HGT }, { x, y: H - HALF_HGT }]; return; }     // they sit on the taskbar
   CORNERS = [
     { x: W - x, y: H - y },
     { x, y: H - y },
@@ -132,11 +168,12 @@ function layoutCorners() {
     { x, y }
   ];
 }
+loaded = setSkin(query.get('skin') || 'realistic', Number(query.get('size')));
 layoutCorners();
 
 const S = {
   REST: 'rest', SWIM: 'swim', CIRCLE: 'circle', FACE: 'face',
-  DRAG: 'drag', SETTLE: 'settle', ROLL: 'roll', ACT: 'act', NUDGE: 'nudge', FOLLOW: 'follow', CROSS: 'cross', ARRIVE: 'arrive', ATTEND: 'attend', GOTO: 'goto'
+  DRAG: 'drag', SETTLE: 'settle', ROLL: 'roll', ACT: 'act', NUDGE: 'nudge', FOLLOW: 'follow', CROSS: 'cross', ARRIVE: 'arrive', ATTEND: 'attend', GOTO: 'goto', FLOAT: 'float'
 };
 const state = { name: S.SWIM, t: 0, until: 0, circleDir: 1, circleT: 0, anchor: null, spin: 0, nextTrick: 0 };
 
@@ -152,6 +189,8 @@ function enter(name) {
   act = null;
   state.name = name;
   state.t = 0;
+  state.dizzy = false;
+  state.then = null;           // what to do on arriving, see S.GOTO
 }
 
 // how deep into the screen she is heading
@@ -294,7 +333,13 @@ const FOLLOW_IDLE = 90;           // or after your pointer has rested this long
 const RIGHTING = 1.5;             // seconds to roll from belly up to upright
 let pointer = null;               // where your pointer is, while she follows it
 let follow = null;                // what she is feeling about it, see startFollow
-if (window.pet && window.pet.onPointer) window.pet.onPointer((at) => { pointer = at; });
+let pointerAt = -1e9;          // when we last heard of it
+if (window.pet && window.pet.onPointer) {
+  window.pet.onPointer((at) => {
+    pointerAt = now();
+    pointer = at;
+  });
+}
 
 // which way her nose is tipped, seen from the side she is showing (1 right, -1 left)
 const tipOf = (heading, side) => wrapAngle(side > 0 ? -heading : Math.PI + heading);
@@ -348,11 +393,12 @@ function followPointer(dt) {
   f.swing = f.swim = f.nod = f.tilt = f.arch = undefined;
   if (state.t > FOLLOW_SECONDS || f.still > FOLLOW_IDLE) return goExplore();
   if (!pointer) return;
+  const to = flat ? { x: pointer.x, y: ground() } : pointer;      // one who walks stays on the ground
 
-  const moved = f.seen ? Math.hypot(pointer.x - f.seen.x, pointer.y - f.seen.y) : 0;
-  if (moved > 6 || !f.seen) { f.seen = { x: pointer.x, y: pointer.y }; f.still = 0; } else f.still += dt;
+  const moved = f.seen ? Math.hypot(to.x - f.seen.x, to.y - f.seen.y) : 0;
+  if (moved > 6 || !f.seen) { f.seen = { x: to.x, y: to.y }; f.still = 0; } else f.still += dt;
 
-  const dx = pointer.x - pose.x, dy = pointer.y - pose.y;
+  const dx = to.x - pose.x, dy = to.y - pose.y;
   const away = Math.hypot(dx, dy);
   const keep = HALF_LEN * depthScale(pose.depth) + 70;
   const far = away > keep + (f.mood === 'chase' ? 0 : 60);   // small wiggles do not set her off
@@ -368,16 +414,21 @@ function followPointer(dt) {
   let tip = 0;                                  // where her nose should be tipped
   let over = 0;                                 // how far onto her back: 0 upright, π belly up
   let leap = 0;                                 // how far along a long arch, 0 to 1
-  if (f.mood === 'chase') {
+  if (f.mood === 'chase' && flat) {
+    pose.heading = dx > 0 ? 0 : Math.PI;
+    pose.speed = spring(pose.speed, clamp((away - keep * 0.5) * 1.4, 0, 260), dt, 5);
+    pose.x += Math.sign(dx) * pose.speed * dt;
+    pose.y = ground();
+  } else if (f.mood === 'chase') {
     // a long way to go: she takes it in an arch, up and over, like a porpoising orca
-    const room = Math.min(pose.y, pointer.y) - HALF_HGT - 60;
+    const room = Math.min(pose.y, to.y) - HALF_HGT - 60;
     if (!f.arc && f.t <= dt && away > keep + 260 && Math.abs(dx) > Math.abs(dy) && room > 60) {
       f.arc = { x: pose.x, y: pose.y, high: Math.min(300, away * 0.4, room) };
     }
-    let tx = pointer.x, ty = pointer.y;
+    let tx = to.x, ty = to.y;
     if (f.arc) {
       // how far along the line from where she started to the pointer: 0 to 1
-      const lx = pointer.x - f.arc.x, ly = pointer.y - f.arc.y;
+      const lx = to.x - f.arc.x, ly = to.y - f.arc.y;
       leap = clamp(((pose.x - f.arc.x) * lx + (pose.y - f.arc.y) * ly) / Math.max(1, lx * lx + ly * ly), 0, 1);
       const next = leap + 0.16;
       if (next < 1 && away > keep + 40) {       // steer for a spot a little way up the curve
@@ -445,7 +496,7 @@ function followPointer(dt) {
 }
 
 function pickTrick() {
-  const list = { calm: OWN_ACTIONS, sleepy: NIGHT_ACTIONS, playful: MUSIC_ACTIONS }[mood()];
+  const list = (flat ? PEOPLE_OWN : { calm: OWN_ACTIONS, sleepy: NIGHT_ACTIONS, playful: MUSIC_ACTIONS })[mood()];
   perform(list[Math.floor(Math.random() * list.length)]);
 }
 
@@ -457,10 +508,11 @@ const orcaView = {
   H: () => H,
   halfLen: () => HALF_LEN,
   halfH: () => HALF_HGT,
-  size: () => HALF_LEN * 2 * depthScale(pose.depth),     // her length on screen right now
+  size: () => (flat ? flatTall() * 1.16 : HALF_LEN * 2 * depthScale(pose.depth)),     // her length on screen right now
   // screen position of a spot on her body, in body lengths (up, toward the nose)
   point: (up, ahead) => {
     if (!pivot) return { x: pose.x, y: pose.y };
+    if (flat) return { x: pose.x + (Math.cos(pose.heading) >= 0 ? 1 : -1) * ahead * flatTall() * 0.8, y: pose.y - up * flatTall() * 4 };
     const v = new THREE.Vector3(0, up * bodySize.z, ahead * bodySize.z);
     pivot.localToWorld(v).project(camera);
     return { x: (v.x * 0.5 + 0.5) * W, y: (-v.y * 0.5 + 0.5) * H };
@@ -487,7 +539,7 @@ function previewEcho() {
 const CHAT_PROBLEMS = {
   nokey: ["I'm not connected to my mind yet. Use Connect her mind in my menu.", 'shy'],
   badkey: ["My key doesn't fit anymore. Use Connect her mind again.", 'sad'],
-  offline: ["I can't reach my thoughts. Is my little Hermes box running?", 'sad'],
+  offline: ["I can't reach my thoughts. Is Ollama installed?", 'sad'],
   slow: ['My thoughts are taking too long. Try again in a moment?', 'sleepy'],
   error: ['Something went wrong in my head. Try once more?', 'sad']
 };
@@ -529,13 +581,16 @@ function playChunk(c) {
   buf.copyToChannel(c.samples, 0);
   const src = ctx.createBufferSource();
   src.buffer = buf; src.connect(analyser);
+  const rate = flat ? 1.18 : 1;                              // the little ones have a smaller, squeakier voice
+  src.playbackRate.value = rate;
+  const lasts = buf.duration / rate;
   const at = Math.max(ctx.currentTime + 0.04, playAt);
-  src.start(at); playAt = at + buf.duration;
+  src.start(at); playAt = at + lasts;
   attend(false);
   if (c.text) {                                              // her words appear as this piece starts to sound
     wordTimers.push(setTimeout(() => {
       clearTimeout(micEndTimer);
-      echo.say(c.text, c.mood, { over: buf.duration, hold: !c.last });
+      echo.say(c.text, c.mood, { over: lasts, hold: !c.last });
     }, Math.max(0, (at - ctx.currentTime) * 1000)));
   }
   voiceSources.add(src); talking = true; if (c.last) lastSeen = true;
@@ -608,7 +663,16 @@ function perform(name) {
   if (name === 'echoPreview') return previewEcho();       // only shows the look; she keeps swimming
   if (press) return;                    // not while you are holding her
   // a welcome-back nod must not cancel a reminder or wake her from a focus session
-  if (name === 'greet' && (focusing || state.name === S.NUDGE || state.name === S.FOLLOW)) return;
+  if ((name === 'greet' || name === 'welcome') && (focusing || state.name === S.NUDGE || state.name === S.FOLLOW)) return;
+  if (name === 'welcome') name = 'greet';
+  const own = flat && PEOPLE_ACTIONS[name];        // those with legs have their own version of most of them
+  // a flat one that is up in the air comes down first
+  if (flat && inAir() && (own || ACTIONS[name] || ['hello', 'roll'].includes(name)) && !(!own && FLOATS_UP.includes(name))) {
+    later = name;
+    if (state.name !== S.FLOAT || state.phase !== 'fall') goFloat('down', true);
+    return;
+  }
+  later = null;
   held = false;
   bubble.classList.remove('show');
   state.home = null;
@@ -620,7 +684,8 @@ function perform(name) {
   if (name === 'hello') return hold();
   if (name === 'explore') return goExplore();
   if (name === 'follow') return startFollow();
-  if (name === 'roll') return startRoll();
+  if (flat && !own && FLOATS_UP.includes(name)) return goFloat('open');
+  if (name === 'roll' && !own) return startRoll();
   if (name === 'circle') return goCircle();
   if (name === 'corner') return goRest();
   if (name === 'far' || name === 'close') {
@@ -628,10 +693,10 @@ function perform(name) {
     depthAim = name === 'far' ? 1 : 0;
     return;
   }
-  const def = ACTIONS[name];
+  const def = own || ACTIONS[name];
   if (!def) return;
   enter(S.ACT);
-  act = { def, dt: 0 };
+  act = { def, name, dt: 0 };
   depthAim = 0.25;
   def.begin(act, orcaView);
 }
@@ -654,6 +719,155 @@ function goRest() {
   enter(S.REST);
   // 20-60 s as a rule; longer when sleepy, shorter when music is on
   state.until = now() + rand(20, 60) * ({ sleepy: 2, playful: 0.4 }[mood()] || 1);
+}
+
+// ---------------------------------------------------------------- floating (the bunnies)
+// They live on the ground. To go up they take out an umbrella, a balloon or a bubble, drift up,
+// stay a while and come slowly down, or lose it and fall. Let go high up, they do either; close to the
+// ground they just fall. Falling a long way leaves them dizzy. You can pop the balloon or the bubble with
+// a click. Pull the umbrella slowly and they hang on to it; pull it fast and it slips out of their hand.
+const FLOATS_UP = ['float', 'breathe', 'circle', 'ascend'];        // the orca's ways of going up
+const LEAPS = ['breach', 'porpoise', 'backflip', 'frontflip', 'bellyup', 'stalk'];      // these need nothing to hold
+const ground = () => H - HALF_HGT;
+const inAir = () => !!flat && pose.y < ground() - 26;
+const DIZZY_DROP = 380, DIZZY_FOR = 2.4;      // px, seconds
+const SLIP = 0.35;                            // how often they lose it by themselves
+const TOW = 420, SNAP = 1400, REACH = 170;    // px/s they can be pulled along, px/s and px that pull it out of their hand
+let prop = null, propOpen = 0;
+let loose = null;            // what is no longer in their hand: a taken umbrella, or the bang of a pop
+let later = null;            // an action asked for while in the air, done after landing
+
+function goFloat(phase, stay) {
+  enter(S.FLOAT);
+  state.phase = phase;                                  // open, up, hover, down, or fall
+  state.stay = !!stay;                                  // rest where it lands
+  state.dir = pose.x < W * 0.3 ? 1 : pose.x > W * 0.7 ? -1 : Math.random() < 0.5 ? 1 : -1;
+  state.top = Math.max(flat.tall * zoom * 1.9, rand(H * 0.3, H * 0.6));
+  state.until = now() + (phase === 'hover' ? 6 : 0.9);
+  state.fall = 0;
+  state.from = pose.y;
+  state.vx = 0;
+  depthAim = 0.25;
+}
+
+function floating(dt) {
+  const t = now();
+  if (state.phase === 'fall') {
+    state.fall += 1500 * dt;
+    pose.y += state.fall * dt;
+    if (pose.y >= ground()) {
+      const far = ground() - state.from > DIZZY_DROP;
+      pose.y = ground();
+      enter(S.SETTLE);
+      state.dizzy = far;
+    }
+    return;
+  }
+  if (state.phase === 'towed') return towed(dt);
+  pose.speed = spring(pose.speed, state.phase === 'open' ? 0 : 24, dt, 2);
+  if (pose.x < HALF_LEN + 20) state.dir = 1;
+  if (pose.x > W - HALF_LEN - 20) state.dir = -1;
+  pose.heading = state.dir > 0 ? 0 : Math.PI;
+  pose.roll = spring(pose.roll, 0, dt, 2);
+  pose.x += state.dir * pose.speed * dt;
+  if (state.phase === 'open') { if (t > state.until) state.phase = 'up'; }
+  else if (state.phase === 'up') {
+    pose.y -= 62 * dt;
+    if (pose.y <= state.top) { state.phase = 'hover'; state.until = t + rand(3, 7); }
+  } else if (state.phase === 'hover') {
+    pose.y += Math.sin(state.t * 1.4) * 7 * dt;
+    if (t > state.until) {
+      state.phase = 'down';
+      if (!later && !asleep && !focusing && Math.random() < SLIP) loseProp();
+    }
+  } else {
+    pose.y += 50 * dt;
+    if (pose.y >= ground()) {
+      pose.y = ground();
+      if (later) return perform(later);
+      if (!state.stay) return goRest();
+      state.home = { x: pose.x, y: pose.y };
+      enter(S.REST);
+      state.until = now() + rand(30, 70);
+    }
+  }
+}
+
+// up in the air with nothing to do there: come down
+function comeDown(dt) {
+  if (!inAir()) return;
+  if (state.name === S.SETTLE) goFloat(ground() - pose.y > 170 && Math.random() < 0.5 ? 'down' : 'fall', true);
+  else if (state.name === S.REST || state.name === S.SWIM) goFloat('down');
+  else if (state.name === S.FACE || state.name === S.NUDGE || state.name === S.ATTEND) {      // busy with you: sinks meanwhile
+    pose.y = Math.min(ground(), pose.y + 60 * dt);
+    state.anchor.y = aim.y = pose.y;
+  }
+}
+
+// the umbrella, balloon or bubble as it was last drawn, or null if it is not really out
+const handNow = () => flat.hand;
+function propNow() {
+  if (!flat || !flatDrawn || !prop || !flatDrawn.prop || propOpen < 0.5) return null;
+  return { kind: prop, x: flatDrawn.x, y: flatDrawn.y, h: flatDrawn.h, turn: flatDrawn.turn, hand: handNow(flatDrawn) };
+}
+
+// it bursts, or leaves their hand, and they fall. taken: you are holding the umbrella, at these px from its handle
+function loseProp(why, taken) {
+  const f = propNow();
+  if (f) {
+    const pops = f.kind !== 'umbrella', at = propSpot(f, 0, pops ? PROP_MIDDLE[f.kind] : 0);
+    loose = { kind: pops ? 'pop' : 'umbrella', x: at.x, y: at.y, h: f.h, turn: pops ? 0 : f.turn, age: 0, vx: 0, vy: -60, held: taken || null };
+  }
+  prop = null;
+  propOpen = 0;
+  goFloat('fall', true);
+}
+
+// hanging on to the umbrella while you pull it along
+function towed(dt) {
+  if (!press || !press.prop) { state.phase = 'down'; return; }
+  const gx = press.mx - press.offsetX - pose.x, gy = press.my - press.offsetY - pose.y, gap = Math.hypot(gx, gy);
+  if (gap > REACH && gy < REACH) return snatch();       // dragging it into the ground does not count
+  const step = Math.min(gap * 7, TOW) * dt, k = gap > 0.5 ? step / gap : 0;
+  pose.x += gx * k;
+  pose.y = Math.min(ground(), pose.y + gy * k);
+  pose.speed = 0;
+  state.vx = spring(state.vx, gx * k / Math.max(dt, 0.001), dt, 6);
+}
+function snatch() {
+  const f = propNow(), hand = f ? propSpot(f, 0, 0) : { x: press.mx, y: press.my };
+  loseProp('taken', { x: press.mx - hand.x, y: press.my - hand.y });
+  press.gone = true;
+}
+
+function updateLoose(dt) {
+  const l = loose;
+  if (!l) { drawLoose(null); return; }
+  if (l.held) {
+    if (!press) l.held = null;
+    else { l.x = press.mx - l.held.x; l.y = press.my - l.held.y; l.turn = spring(l.turn, clamp(press.vx / 40, -35, 35), dt, 8); }
+  } else {
+    l.age += dt;
+    if (l.kind === 'umbrella') {                 // the wind takes it
+      l.vx = spring(l.vx, 70, dt, 1.2);
+      l.vy = spring(l.vy, -90, dt, 1.2);
+      l.x += l.vx * dt;
+      l.y += l.vy * dt;
+      l.turn += 22 * Math.sin(l.age * 4) * dt;
+    }
+  }
+  const lasts = l.kind === 'pop' ? 0.35 : 2;
+  if (l.age > lasts) { loose = null; drawLoose(null); return; }
+  drawLoose({ kind: l.kind, open: l.kind === 'pop' ? 0.35 + l.age * 1.6 : 1, x: l.x, y: l.y, h: l.h, hand: [0, 0], turn: l.turn, fade: 1 - l.age / lasts });
+}
+
+// what it is holding: anything in the air that isn't a leap needs something
+function updateProp(dt) {
+  const want = !!flat && state.name !== S.DRAG && (state.name === S.FLOAT ? state.phase !== 'fall' : inAir() && state.name !== S.SETTLE && !(act && (act.def.own || LEAPS.includes(act.name))));
+  if (want && (!prop || !flat.props.includes(prop))) { prop = flat.props[Math.floor(Math.random() * flat.props.length)]; propOpen = 0; }
+  propOpen = clamp(propOpen + (want ? dt / 0.7 : -dt / 0.25), 0, 1);
+  if (!want && (!propOpen || !flat)) prop = null;
+  return want;
 }
 
 // ---------------------------------------------------------------- other monitors
@@ -720,6 +934,7 @@ function goExplore() {
   aim.y = edge >= 2 ? rand(MARGIN, H - MARGIN) : (edge === 0 ? H - MARGIN * 0.8 : MARGIN * 0.8);
   aim.x = clamp(aim.x, MARGIN, W - MARGIN);
   aim.y = clamp(aim.y, MARGIN, H - MARGIN);
+  if (flat) aim.y = ground() + 20;             // they walk along the bottom
   enter(S.SWIM);
   state.until = now() + rand(5, 12);
 }
@@ -791,6 +1006,7 @@ function clampToScreen() {
 
 function updateState(dt) {
   state.t += dt;
+  if (flat) comeDown(dt);
   const t = now();
 
   switch (state.name) {
@@ -798,7 +1014,7 @@ function updateState(dt) {
       // station-keeping: she floats near the anchor, never fully frozen
       const c = state.home || nearestCorner();     // where you put her wins over a corner
       aim.x = c.x + Math.sin(t * 0.35) * 7;
-      aim.y = c.y + Math.cos(t * 0.28) * 5;
+      aim.y = c.y + (flat ? 8 : Math.cos(t * 0.28) * 5);
       const d = steer(dt, aim.x, aim.y, 0.28);
       if (d < 26 && state.t > 3) pose.speed = spring(pose.speed, 2.5, dt, 2);
       if (t > state.until) {
@@ -893,9 +1109,12 @@ function updateState(dt) {
     case S.GOTO: {
       const d = steer(dt, state.target.x, state.target.y, 1.5, 1.6);
       if (d < 50 || state.t > 20) {
+        if (inAir()) { goFloat('hover', true); break; }       // a flat one stays a moment, then comes down
+        const then = state.then;
         state.home = state.target;           // stay where you asked
         enter(S.REST);
-        state.until = now() + 90;
+        state.until = now() + (then ? 12 : 90);
+        if (then) then();
       }
       break;
     }
@@ -943,13 +1162,18 @@ function updateState(dt) {
       followPointer(dt);
       break;
 
+    case S.FLOAT:
+      floating(dt);
+      break;
+
     case S.SETTLE: {
       pose.speed = spring(pose.speed, 0, dt, 3);
       pose.jaw = spring(pose.jaw, 0, dt, 4);
-      if (state.t > 2.2) {
+      if (state.t > (state.dizzy ? DIZZY_FOR : 2.2)) {
         state.home = { x: pose.x, y: pose.y };
         enter(S.REST);
         state.until = now() + rand(60, 120);
+        if (later) perform(later);
       }
       break;
     }
@@ -963,6 +1187,71 @@ function updateState(dt) {
   // an action may take her off the edge on purpose
   if (state.name !== S.CROSS && state.name !== S.ARRIVE && !(act && act.offscreen)) clampToScreen();
 }
+
+// ---------------------------------------------------------------- the bunnies
+// Its eyes follow the mood of what she is saying
+let feeling = { mood: 'neutral', since: 0, until: 0 };
+const echoSay = echo.say;
+echo.say = (text, mood, opts) => {
+  feeling = { mood: mood || 'neutral', since: now(), until: now() + Math.max(3, String(text).length * 0.08) };
+  return echoSay(text, mood, opts);
+};
+const EYES = { happy: 'star', excited: 'star', playful: 'star', proud: 'shut', sleepy: 'shut' };          // when it says something; open otherwise
+const KIND_EYES = {              // and when it does something
+  float: 'star', run: 'star', glide: 'star', cartwheel: 'star', handstand: 'star', reach: 'star', jump: 'star', happy: 'star', dance: 'star', wave: 'star',
+  sleep: 'shut', wake: 'shut', yawn: 'shut', ball: 'shut', twirl: 'shut', callout: 'shut', bow: 'shut', calm: 'shut', proud: 'shut', dizzy: 'shut'
+};
+const flatTall = () => flat.tall * zoom * depthScale(pose.depth);
+let holding = false;             // it has an umbrella, balloon or bubble out
+let sway = 0;                    // how far it leans while it floats, eased
+
+function flatKind() {
+  if (holding) return 'float';
+  switch (state.name) {
+    case S.DRAG: return 'held';
+    case S.FLOAT: if (state.phase === 'fall') return 'held'; break;
+    case S.SETTLE: return state.dizzy ? 'dizzy' : state.t < 1.1 ? 'land' : 'stand';
+    case S.FACE: case S.ATTEND: case S.NUDGE: return 'stand';
+    case S.ACT: if (act.def.own) return KIND_OF(act.frame); break;
+    case S.FOLLOW: if (follow.mood !== 'chase') return follow.mood === 'doze' ? 'sleep' : 'stand'; break;
+    case S.REST: if (pose.speed < 12) return asleep || focusing ? 'sleep' : 'sit'; break;
+  }
+  return pose.speed > 5 ? 'walk' : 'stand';
+}
+
+function flatPose(t, dt) {
+  holding = updateProp(dt);
+  const kind = flatKind(), sin = Math.sin;
+  const dir = state.name === S.FOLLOW && pointer ? Math.sign(pointer.x - pose.x) || 1 : Math.cos(pose.heading) >= 0 ? 1 : -1;
+  const lean = kind === 'float' ? 3.5 * sin(t * 1.5) + (state.phase === 'towed' ? clamp(state.vx / 22, -18, 18) : 0) : 0;
+  sway += (lean - sway) * (1 - Math.exp(-16 * dt));
+
+  // rolls become twirls and flips go right round; those must not lag behind
+  let sx = 1, turn = (kind === 'float' ? sway : 0) + (state.flip || 0) * -dir * 180 / Math.PI;
+  const spin = state.name === S.FOLLOW ? 0 : state.spin || 0;
+  if (kind === 'dance' || kind === 'happy') turn += spin * 25;
+  else if (act && act.name === 'bellyup') turn += spin * 180 / Math.PI;
+  else if (spin) { const c = Math.cos(spin); sx = Math.sign(c || 1) * Math.max(0.22, Math.abs(c)); }
+
+  const eyes = t < feeling.until ? EYES[feeling.mood] : state.name === S.FACE ? 'star' : KIND_EYES[kind];
+  const blink = eyes !== 'shut' && t % 3.7 < 0.14;
+  const h = flatTall();
+  // the feet stay put however far away it is, except when it looms up from below
+  const feet = pose.depth < 0 ? pose.y + h * 0.264 : pose.y + HALF_HGT;
+  return {
+    sx, turn, x: pose.x, y: feet, h,
+    kind, t, dir, since: state.t, curious: state.name === S.FACE || state.name === S.NUDGE, prop, propOpen,
+    dizzy: kind === 'dizzy' ? clamp((DIZZY_FOR - state.t) / 0.4, 0, 1) : 0,
+    eyes: blink ? 'shut' : eyes || 'open', open: clamp(Math.max(voiceJaw * 3.2, kind === 'yawn' ? pose.jaw * 2.4 : 0), 0, 1)
+  };
+}
+// one picture of it, with whatever it floats with
+function drawFlat(p) {
+  flat.draw(p);
+  drawProp(p.prop ? { kind: p.prop, open: p.propOpen, x: p.x, y: p.y, h: p.h, turn: p.turn, hand: handNow(p) } : null);
+  drawStars(p.dizzy ? { x: p.x, y: p.y, h: p.h, t: p.since, fade: p.dizzy } : null);
+}
+let flatDrawn = null;            // the last picture of it: where she is, for clicks and the other screen
 
 // ---------------------------------------------------------------- render loop
 let last = now();
@@ -989,7 +1278,7 @@ if (window.pet && window.pet.onPerf) {
     if (!FPS[name]) return;
     perf = name;
     renderer.setPixelRatio(name === 'smooth' ? Math.min(window.devicePixelRatio, 1.5) : 1);
-    renderer.setSize(W, H, false);
+    fitCanvas();
   });
 }
 
@@ -1072,13 +1361,19 @@ function frame() {
     root.scale.setScalar(depthScale(pose.depth));
   }
 
+  if (flat && pivot) { flatDrawn = flatPose(t, dt); drawFlat(flatDrawn); } else { drawProp(null); drawStars(null); }
+  updateLoose(dt);
+
   // bubble follows the head, projected from 3D so it tracks her through turns
   if (pivot) {
     headPoint.set(0, bodySize.y * 0.35, bodySize.z * 0.4);
     pivot.localToWorld(headPoint);
     proj.copy(headPoint).project(camera);
-    const sx = (proj.x * 0.5 + 0.5) * W;
-    const sy = (-proj.y * 0.5 + 0.5) * H;
+    const drawn = flat && flatDrawn;
+    // her words go above the umbrella or balloon, not behind it
+    const over = drawn && drawn.prop && drawn.prop !== 'bubble' ? drawn.h * (flat.hand[1] + 0.35) : 0;
+    const sx = drawn ? drawn.x : (proj.x * 0.5 + 0.5) * W;
+    const sy = drawn ? drawn.y - drawn.h * 0.92 - over : (-proj.y * 0.5 + 0.5) * H;
     bubble.style.left = clamp(sx, 180, W - 180).toFixed(1) + 'px';
     bubble.style.top = Math.max(180, sy - 58).toFixed(1) + 'px';
     const scale = clamp(0.55 + 180 / Math.max(300, sy + 420), 0.62, 0.86);
@@ -1111,6 +1406,7 @@ function frame() {
       x1 = Math.max(x1, sx); y1 = Math.max(y1, sy);
     }
     let rx = x0, ry = y0, rw = x1 - x0, rh = y1 - y0;
+    if (flat && flatDrawn) { rh = flatDrawn.h; rw = rh * flat.wide; rx = flatDrawn.x - rw / 2; ry = flatDrawn.y - rh; }
 
     // Her body and the card are reported as TWO rects, not one merged box: a merged box
     // would swallow clicks in the empty gap between her head and the card.
@@ -1122,7 +1418,7 @@ function frame() {
     }
     window.__centreX = rx + rw / 2;
     window.__centreY = ry + rh / 2;
-    if (window.pet && window.pet.reportRect) window.pet.reportRect({ body, card });
+    if (window.pet && window.pet.reportRect) window.pet.reportRect({ body, card, prop: propNow() ? propBox(propNow()) : null });
 
     // contact shadow: an ellipse under the body, sized from what the camera sees
     const shadowEl = document.getElementById('shadow');
@@ -1138,7 +1434,7 @@ function frame() {
   }
 
   fx.update(dt, W, H);
-  renderer.render(scene, camera);
+  if (!flat || !emptied) { renderer.render(scene, camera); emptied = !!flat; }      // nothing in 3D to draw for a flat one
   if (mirroring && pivot) sendMirror();
   requestAnimationFrame(frame);
 }
@@ -1150,6 +1446,7 @@ function sendMirror() {
     moved, W, H,
     position: root.position.toArray(), turn: root.quaternion.toArray(),
     scale: root.scale.x, size: pivot.scale.x,
+    flat: flat ? flatDrawn : null,
     uniforms: MIRRORED.map((k) => uniforms[k].value)
   });
 }
@@ -1157,6 +1454,7 @@ function sendMirror() {
 // the same camera as the main window, looking at the part of the desk this screen covers
 function drawMirror(m) {
   if (!pivot) return;
+  if (m.flat) { if (flat) drawFlat({ ...m.flat, x: m.flat.x - m.dx, y: m.flat.y - m.dy }); return; }
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = m.W / m.H;
@@ -1173,7 +1471,70 @@ function drawMirror(m) {
 if (MIRROR) {
   window.pet.onMirror(drawMirror);
   loaded.then(() => window.pet.mirrorReady());
-} else requestAnimationFrame(frame);
+} else if (SHOT) takePictures();
+else requestAnimationFrame(frame);
+
+// one small picture of every skin, for the Skins pop-up
+async function takePictures() {
+  const pictures = {};
+  await loaded;
+  camera.updateMatrixWorld();              // nothing has been drawn yet, so it has not been placed
+  for (const name of query.get('shot').split(',')) {
+    await setSkin(name);
+    if (flat) {
+      flat.draw({ sx: 1, turn: 0, kind: 'stand', t: 1, dir: 1, since: 9, x: 0, y: 0, h: 200, eyes: 'open', open: 0 });
+      const svg = flat.svg.cloneNode(true);
+      svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      svg.removeAttribute('style');
+      svg.setAttribute('width', 200);
+      svg.setAttribute('height', 200);
+      pictures[name] = 'data:image/svg+xml,' + encodeURIComponent(svg.outerHTML);
+      continue;
+    }
+    placeAt(W / 2, H / 2, root.position);
+    root.quaternion.setFromAxisAngle(AXIS_Y, Math.PI * 0.4);
+    root.scale.setScalar(1);
+    root.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+    const side = Math.round(basePx * 1.16), small = document.createElement('canvas');
+    small.width = small.height = 200;
+    small.getContext('2d').drawImage(canvas, (W - side) / 2, (H - side) / 2, side, side, 0, 0, 200, 200);
+    pictures[name] = small.toDataURL('image/png');
+  }
+  window.pet.pictures(pictures);
+}
+
+// ---------------------------------------------------------------- chats with the other pets
+if (window.pet && window.pet.onPetTalk) {
+  window.pet.onPetTalk((m) => {
+    if (m.hush) { echo.hush(); return; }
+    if (press || held) return;
+    if (m.say) { attend(false); echo.say(m.say, m.mood); return; }
+    // go and stand next to the other one
+    if (![S.REST, S.SWIM, S.CIRCLE, S.SETTLE].includes(state.name) || asleep || focusing) return;
+    state.home = null;
+    enter(S.GOTO);
+    state.target = { x: clamp(m.x, HALF_LEN + 20, W - HALF_LEN - 20), y: flat ? ground() : clamp(m.y, HALF_HGT + 30, H - HALF_HGT) };
+    depthAim = 0.2;
+  });
+}
+
+// ---------------------------------------------------------------- Ctrl and the mouse wheel: larger or smaller
+const SMALLEST = 0.5, LARGEST = 2;
+function resize(to) {
+  const size = clamp(to, SMALLEST, LARGEST);
+  if (Math.abs(size - zoom) < 0.001 || !pivot) return;
+  const floor = ground(), standing = flat && pose.y > floor - 26;
+  zoom = size;
+  measure();
+  layoutCorners();
+  if (standing) {                           // feet stay where they are
+    const by = ground() - floor;
+    pose.y += by;
+    for (const spot of [aim, state.home, state.anchor, state.target]) if (spot) spot.y += by;
+  }
+  if (window.pet && window.pet.resized) window.pet.resized(currentSkin, zoom);
+}
 
 // ---------------------------------------------------------------- input: click, drag
 const bubble = document.getElementById('bubble');   // stays hidden until she is clicked
@@ -1182,6 +1543,11 @@ const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function hitTest(cx, cy) {
   if (!pivot) return false;
+  if (flat) {
+    if (!flatDrawn) return false;
+    const { x, y, h } = flatDrawn, up = (y - cy) / h, side = Math.abs(cx - x) / h;
+    return up > 0 && up < 1 && flat.hit(up, side);
+  }
   const rect = canvas.getBoundingClientRect();
   ndc.x = ((cx - rect.left) / rect.width) * 2 - 1;
   ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
@@ -1196,8 +1562,35 @@ function hitTest(cx, cy) {
 let over = false;
 let press = null;        // {x, y, offsetX, offsetY, moved}
 const DRAG_PX = 6;
+const touches = (x, y) => hitTest(x, y) || (!!propNow() && onProp(propNow(), x, y));
+
+// you have hold of what they float with
+function dragProp(e) {
+  const dt = Math.max(0.004, (e.timeStamp - press.at) / 1000), step = Math.hypot(e.clientX - press.mx, e.clientY - press.my);
+  press.vx = press.vx * 0.6 + (e.clientX - press.mx) / dt * 0.4;
+  press.v = press.v * 0.6 + step / dt * 0.4;
+  press.mx = e.clientX; press.my = e.clientY; press.at = e.timeStamp;
+  if (press.prop !== 'umbrella' || press.gone) return;
+  const gone = Math.hypot(press.mx - press.x, press.my - press.y);
+  if (!press.moved && gone > DRAG_PX) {
+    press.moved = true;
+    if (window.pet) window.pet.dragging(true);
+    goFloat('towed', true);
+    press.since = now();
+  }
+  if (press.moved && gone > 45 && press.v > SNAP) snatch();
+}
+function letGoOfProp() {
+  const p = press;
+  press = null;
+  if (p.moved && window.pet) window.pet.dragging(false);
+  if (p.gone) return;
+  if (p.prop !== 'umbrella') { if (propNow()) loseProp('popped'); return; }
+  if (p.moved && state.name === S.FLOAT) state.phase = 'down';
+}
 
 canvas.addEventListener('pointermove', (e) => {
+  if (press && press.prop) { dragProp(e); return; }
   if (press) {
     const dx = e.clientX - press.x;
     const dy = e.clientY - press.y;
@@ -1208,6 +1601,7 @@ canvas.addEventListener('pointermove', (e) => {
       bubble.classList.remove('show');
       enter(S.DRAG);                 // cancel navigation immediately
       pose.speed = 0;
+      later = null;
     }
     if (press.moved) {
       // follow the cursor with the original grab offset, lightly smoothed
@@ -1220,7 +1614,7 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
 
-  const inside = hitTest(e.clientX, e.clientY);
+  const inside = touches(e.clientX, e.clientY);
   if (inside !== over) {
     over = inside;
     if (window.pet) window.pet.hitTest(inside);
@@ -1232,11 +1626,23 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;              // right button is for the menu
   const nearMiss = Math.hypot(e.clientX - window.__centreX, e.clientY - window.__centreY) < 22;
   const onBody = hitTest(e.clientX, e.clientY);
+  const held1 = propNow();
+  if (held1 && !onBody && onProp(held1, e.clientX, e.clientY)) {
+    press = { prop: held1.kind, x: e.clientX, y: e.clientY, mx: e.clientX, my: e.clientY, at: e.timeStamp, v: 0, vx: 0, offsetX: e.clientX - pose.x, offsetY: e.clientY - pose.y, moved: false };
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
   if (!onBody && !nearMiss) return;
   press = { x: e.clientX, y: e.clientY, offsetX: e.clientX - pose.x, offsetY: e.clientY - pose.y, moved: false };
   canvas.setPointerCapture(e.pointerId);
   document.body.style.cursor = 'grabbing';
 });
+
+canvas.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey || !e.deltaY || press || !touches(e.clientX, e.clientY)) return;
+  e.preventDefault();
+  resize(zoom * Math.pow(1.08, clamp(-e.deltaY / 100, -3, 3)));
+}, { passive: false });
 
 canvas.addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -1254,10 +1660,11 @@ canvas.addEventListener('pointerup', (e) => {
   if (e.button !== 0) return;
   if (window.pet && window.pet.releaseFocus) setTimeout(() => window.pet.releaseFocus(), 60);
   if (!press) return;
+  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  if (press.prop) { letGoOfProp(); return; }
   const wasDrag = press.moved;
   press = null;
   document.body.style.cursor = over ? 'grab' : 'default';
-  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
 
   if (wasDrag) {
     if (window.pet) window.pet.dragging(false);
@@ -1269,6 +1676,10 @@ canvas.addEventListener('pointerup', (e) => {
     if (edge) goCross(edge);
   } else {
     if (state.name === S.NUDGE || state.name === S.FOLLOW) goExplore();     // click: back to swimming
+    else if (flat && inAir()) {     // up there a click never stops it: a bubble pops, the others carry on down
+      if (prop === 'bubble' && propNow()) loseProp('popped');
+      else if (held) release();
+    }
     else if (held) release();       // click again: bubble away, she swims free
     else hold();                    // first click: bubble appears, she stays put
   }
@@ -1277,6 +1688,7 @@ canvas.addEventListener('pointerup', (e) => {
 // if the OS takes the pointer away mid-drag, put her down instead of leaving her stuck
 canvas.addEventListener('pointercancel', () => {
   if (!press) return;
+  if (press.prop) { letGoOfProp(); return; }
   press = null;
   if (window.pet) window.pet.dragging(false);
   if (state.name === S.DRAG) enter(S.SETTLE);
@@ -1285,11 +1697,11 @@ canvas.addEventListener('pointercancel', () => {
 function resizeToViewport() {
   W = window.innerWidth;
   H = window.innerHeight;
-  renderer.setSize(W, H, false);
+  fitCanvas();
   camera.aspect = W / H;
   camera.updateProjectionMatrix();
   if (pivot && window.__bodyLen) {
-    HALF_LEN = fitScale() / 2;
+    measure();
   }
   layoutCorners();
   state.home = null;          // an old drop point may be off the new screen
@@ -1307,7 +1719,7 @@ window.addEventListener('click', (e) => {
 }, true);
 
 window.addEventListener('mousedown', (e) => {
-  if (!hitTest(e.clientX, e.clientY)) e.preventDefault();
+  if (!touches(e.clientX, e.clientY)) e.preventDefault();
 });
 
 // ---------------------------------------------------------------- Spotify surface
@@ -1425,6 +1837,9 @@ window.__orca = {
   hush: () => echo.hush(),
   showCard: (on) => bubble.classList.toggle('show', on !== false),
   isHeld: () => held,
+  prop: () => ({ kind: prop, at: propNow() && propSpot(propNow(), 0, PROP_MIDDLE[prop]), loose: loose && loose.kind, phase: state.phase, dizzy: state.dizzy, frame: flatDrawn && flatDrawn.frame, kindNow: flatDrawn && flatDrawn.kind }),
+  float: goFloat,
+  size: () => zoom,
   spin: () => state.spin || 0,        // how far she is rolled over
   mood: () => (state.name === S.FOLLOW ? follow.mood : null),
   setHeading: (v) => { pose.heading = v; },

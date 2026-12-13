@@ -9,13 +9,21 @@ const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, shell, dialog, globalShortcut, powerMonitor, session, systemPreferences } = require('electron');
 const { Spotify } = require('./spotify');
-const { OrcaChat } = require('./orca-chat');
+const { OrcaChat, BRAINS } = require('./orca-chat');
 const { Voice } = require('./voice/voice');
+const voices = require('./voice/files');
 const { look } = require('./screen/look');
 const { Memory } = require('./memory');
+const petTalk = require('./pet-talk');
 const { execFile } = require('child_process');
 const { musicCommand, swimCommand } = require('./music-words');
 const ROOT = path.join(__dirname, '..', '..');     // project folder (or app.asar)
+
+// Only one orca at a time. The desktop shortcut starts her; used again, it tells the running one to leave.
+const onlyOne = app.requestSingleInstanceLock();
+if (!onlyOne) app.exit(0);
+app.on('second-instance', () => app.quit());
+
 function log(...a) {
   try {
     fs.appendFileSync(path.join(dataDir(), 'orca.log'),
@@ -38,6 +46,8 @@ let chat = null;
 let voice = null;
 let memory = null;
 let memoryWin = null;
+let brain = 'fast';         // smart, fast or off: see BRAINS in orca-chat.js
+let voicePick = null;       // which voice she speaks with
 let voiceOn = true;         // speak her replies aloud (once her voice is installed)
 let rebuildTrayMenu = null;   // rebuilt so the Spotify label reflects the current state
 
@@ -60,9 +70,13 @@ const SKIN_MENU = [
   ['skeleton', 'Skeleton'],
   ['hologram', 'Hologram'],
   ['ascii', 'ASCII code'],
-  ['glass', 'Glass']
+  ['glass', 'Glass'],
+  ['bunny-white', 'White bunny'],
+  ['bunny-brown', 'Brown bunny'],
+  ['bunny-grey', 'Grey bunny']
 ];
-// what the Actions menu offers, grouped
+const isSkin = (id) => SKIN_MENU.some(([s]) => s === id);
+// what the Actions menu offers, grouped: the orca's, then that of the bunnies (see people-actions.js)
 const ACTION_MENU = [
   ['Swim', [['follow', 'Follow my pointer'], ['explore', 'Explore'], ['sprint', 'Sprint'], ['glide', 'Glide'], ['circle', 'Circle'],
     ['figure8', 'Figure-eight'], ['dive', 'Dive'], ['ascend', 'Ascend'], ['porpoise', 'Porpoise'],
@@ -76,6 +90,21 @@ const ACTION_MENU = [
   ['Rest', [['corner', 'Rest in a corner'], ['float', 'Float'], ['nap', 'Nap (half-brain sleep)'],
     ['stretch', 'Stretch'], ['wake', 'Wake up']]]
 ];
+const PEOPLE_MENU = [
+  ['Move', [['follow', 'Follow my pointer'], ['explore', 'Take a walk'], ['sprint', 'Run'], ['figure8', 'Run back and forth'], ['stalk', 'Sneak'],
+    ['porpoise', 'Jump along'], ['glide', 'Glide'], ['fish', 'Catch a fish'], ['float', 'Float up'], ['far', 'Walk far away'],
+    ['close', 'Come close'], ['screen', 'Go to the other screen']]],
+  ['Tricks', [['breach', 'Star jump'], ['backflip', 'Backflip'], ['frontflip', 'Frontflip'], ['dive', 'Dive'], ['roll', 'Roll'], ['doubleroll', 'Spin'],
+    ['corkscrew', 'Cartwheel'], ['bellyup', 'Handstand'], ['tailslap', 'Stomp'], ['dance', 'Dance']]],
+  ['Expressions', [['hello', 'Look at me'], ['wave', 'Wave'], ['bow', 'Bow'], ['cheer', 'Cheer'], ['laugh', 'Laugh'], ['think', 'Think'], ['look', 'Look around'],
+    ['callout', 'Call out'], ['shy', 'Shy'], ['proud', 'Proud'], ['sulk', 'Sulk'], ['sad', 'Sad']]],
+  ['Rest', [['corner', 'Sit in a corner'], ['breathe', 'Deep breath'], ['stretch', 'Stretch'], ['yawn', 'Yawn'], ['nap', 'Nap'], ['wake', 'Wake up']]]
+];
+const isOrca = (id) => !id.startsWith('bunny-');
+let order = [];              // the skins in your own order; a new one goes last
+const inOrder = () => { const at = (id) => (order.includes(id) ? order.indexOf(id) : order.length); return [...SKIN_MENU].sort(([a], [b]) => at(a) - at(b)); };
+let sizes = {};              // how large you made each one: { skin: 0.5 to 2 }
+const sizeOf = (id) => sizes[id] || 1;
 let skin = 'realistic';      // saved in settings.json so it survives a restart
 const PERF_MENU = [['eco', 'Eco (lowest use)'], ['balanced', 'Balanced'], ['smooth', 'Smooth']];
 let perf = 'balanced';
@@ -89,15 +118,20 @@ const settingsFile = () => path.join(dataDir(), 'settings.json');
 function loadSettings() {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    if (SKIN_MENU.some(([id]) => id === saved.skin)) skin = saved.skin;
+    if (isSkin(saved.skin)) skin = saved.skin;
+    if (Array.isArray(saved.extras)) wanted = [...new Set(saved.extras)].filter((id) => isSkin(id) && id !== skin).slice(0, MAX_OUT - 1);
     if (PERF_MENU.some(([id]) => id === saved.perf)) perf = saved.perf;
     if (typeof saved.moods === 'boolean') moods = saved.moods;
     if (NUDGE_CHOICES.some(([m]) => m === saved.nudge)) nudgeMinutes = saved.nudge;
     if (typeof saved.voiceOn === 'boolean') voiceOn = saved.voiceOn;
+    if (BRAINS.some(([id]) => id === saved.brain)) brain = saved.brain;
+    if (saved.voicePick) voicePick = saved.voicePick;
+    if (Array.isArray(saved.order)) order = [...new Set(saved.order)].filter((id) => typeof id === 'string').slice(0, 100);
+    for (const [id, size] of Object.entries(saved.sizes || {})) if (isSkin(id) && size >= 0.5 && size <= 2) sizes[id] = size;
   } catch (e) { /* first run */ }
 }
 function saveSettings() {
-  try { fs.writeFileSync(settingsFile(), JSON.stringify({ skin, perf, moods, nudge: nudgeMinutes, voiceOn }, null, 2)); }
+  try { fs.writeFileSync(settingsFile(), JSON.stringify({ skin, extras: extras.map((x) => x.skin), perf, moods, nudge: nudgeMinutes, voiceOn, brain, voicePick, sizes, order }, null, 2)); }
   catch (e) { log('could not save settings', String(e)); }
 }
 // hide or show her instantly, from the menu or the keyboard shortcut
@@ -107,12 +141,13 @@ function setHidden(on) {
   if (!win || win.isDestroyed()) return;
   win.webContents.send('paused', on);          // stop rendering while hidden
   if (on) { closeMirror(); win.hide(); } else win.showInactive();
+  for (const x of extras) if (alive(x.win)) { x.win.webContents.send('paused', on); if (on) x.win.hide(); else x.win.showInactive(); }
   if (rebuildTrayMenu) rebuildTrayMenu();
 }
 
 function chooseMoods(on) {
   moods = on;
-  if (win && !win.isDestroyed()) win.webContents.send('moods', on);
+  toAll('moods', on);
   saveSettings();
 }
 
@@ -191,7 +226,7 @@ function watchForReturn() {
     if (idle >= 300) away = true;
     else if (away && idle < 6) {
       away = false;
-      if (moods && !hidden) sendAction('greet');
+      if (moods && !hidden) sendAction('welcome');
     }
   }, 4000);
 }
@@ -201,12 +236,21 @@ function sendAction(id) {
 }
 function chooseSkin(id) {
   skin = id;
-  if (win && !win.isDestroyed()) win.webContents.send('skin', id);
+  if (win && !win.isDestroyed()) win.webContents.send('skin', id, sizeOf(id));
+  if (chat && chat.setWho(id)) { if (voice) voice.stopSpeaking(); chat.warm(); }      // the bunnies have their own personalities
   saveSettings();
+  if (rebuildTrayMenu) rebuildTrayMenu();      // the actions are not the same for everyone
 }
+let sizeTimer = null;
+ipcMain.on('resized', (_e, id, size) => {
+  if (!isSkin(id) || !(size >= 0.5 && size <= 2)) return;
+  sizes[id] = Math.round(size * 1000) / 1000;
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(saveSettings, 600);
+});
 function choosePerf(id) {
   perf = id;
-  if (win && !win.isDestroyed()) win.webContents.send('perf', id);
+  toAll('perf', id);
   saveSettings();
 }
 let dragging = false;        // while true the window must keep receiving the mouse
@@ -250,7 +294,8 @@ function closeMirror() {
   handover = false;
 }
 
-ipcMain.on('cross-start', (_e, side, skinName) => {
+ipcMain.on('cross-start', (e, side, skinName) => {
+  if (extraOf(e)) return;                      // only the main one visits other screens
   const next = neighbours().find((n) => n.side === side);
   closeMirror();
   if (!alive(win) || !next) return;
@@ -298,6 +343,179 @@ ipcMain.on('cross', (_e, side) => {
   sendScreens();
 });
 
+// ---------------------------------------------------------------- extra pets
+// Anyone else who is out. Each has a window of its own, like the main one, and stays on the screen it
+// came out on. Talking, music, reminders and the timer all belong to the main one.
+const MAX_OUT = 3;
+let extras = [];             // { skin, win, rects, through, dragging, display }
+let wanted = [];             // who was out last time
+const extraOf = (e) => extras.find((x) => alive(x.win) && x.win.webContents === e.sender);
+function toAll(channel, value) {
+  for (const w of [win, ...extras.map((x) => x.win)]) if (alive(w)) w.webContents.send(channel, value);
+}
+
+function addExtra(id) {
+  if (!isSkin(id) || id === skin || extras.some((x) => x.skin === id) || extras.length >= MAX_OUT - 1) return;
+  const display = currentDisplay();
+  const x = { skin: id, rects: null, through: true, dragging: false, display: display.id, win: null };
+  x.win = new BrowserWindow({
+    ...display.workArea,
+    transparent: true, frame: false, hasShadow: false, resizable: false, skipTaskbar: true, show: false, alwaysOnTop: true,
+    ...(isMac ? { type: 'panel', acceptFirstMouse: true, fullscreenable: false } : {}),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+  });
+  x.win.setAlwaysOnTop(true, 'screen-saver');
+  x.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: isMac });
+  x.win.setIgnoreMouseEvents(true, { forward: true });
+  x.win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { skin: id, size: String(sizeOf(id)) } });
+  x.win.webContents.on('did-finish-load', () => {
+    x.win.webContents.send('perf', perf);
+    x.win.webContents.send('moods', moods);
+    if (hidden) x.win.webContents.send('paused', true); else x.win.showInactive();
+  });
+  x.win.webContents.on('render-process-gone', (_e, d) => log('EXTRA GONE', id, JSON.stringify(d)));
+  x.win.webContents.on('console-message', (e) => { if (e.level === 'warning' || e.level === 'error') log('EXTRA', id, e.message); });
+  x.win.on('closed', () => { extras = extras.filter((y) => y !== x); });
+  extras.push(x);
+  nextTalk = Math.min(nextTalk, Date.now() + TALK_FIRST);
+  saveSettings();
+}
+
+function removeExtra(id) {
+  const x = extras.find((y) => y.skin === id);
+  if (!x) return;
+  extras = extras.filter((y) => y !== x);
+  if (alive(x.win)) x.win.destroy();
+  saveSettings();
+}
+
+// ---------------------------------------------------------------- the Skins pop-up
+let skinsWin = null;
+let pictures = {};           // a small picture of every skin, taken the first time the pop-up opens
+let picturesWin = null;
+
+function takePictures() {
+  if (Object.keys(pictures).length || alive(picturesWin)) return;
+  picturesWin = new BrowserWindow({
+    width: 900, height: 700, show: false, frame: false, transparent: true, skipTaskbar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+  });
+  const names = SKIN_MENU.map(([id]) => id);
+  picturesWin.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), { query: { skin: names[0], shot: names.join(',') } });
+}
+ipcMain.on('pictures', (e, all) => {
+  if (!alive(picturesWin) || e.sender !== picturesWin.webContents) return;
+  pictures = all;
+  picturesWin.destroy();
+  picturesWin = null;
+  sendSkins();
+});
+
+// What each pet's own window uses. The parts they share (graphics, the program itself) are not in it.
+async function sendSkins() {
+  if (!alive(skinsWin)) return;
+  const use = new Map(app.getAppMetrics().map((m) => [m.pid, (m.memory.privateBytes || m.memory.workingSetSize) / 1024]));
+  const ram = {};
+  for (const x of [{ skin, win }, ...extras]) if (alive(x.win)) ram[x.skin] = use.get(x.win.webContents.getOSProcessId());
+  const brains = chat ? await chat.loaded() : [];
+  const sum = (key) => brains.reduce((all, m) => all + (m[key] || 0), 0) / 1048576;
+  if (!alive(skinsWin)) return;
+  skinsWin.webContents.send('skins-state', {
+    skins: inOrder().map(([id, name]) => ({ id, name })), main: skin, extras: extras.map((x) => x.skin),
+    max: MAX_OUT, full: extras.length >= MAX_OUT - 1, ram, pictures,
+    brain: brains.length ? { ram: sum('size') - sum('size_vram'), graphics: sum('size_vram') } : null
+  });
+}
+
+function showSkins() {
+  if (alive(skinsWin)) { skinsWin.focus(); return; }
+  const W = 372, H = 490, at = screen.getCursorScreenPoint(), area = screen.getDisplayNearestPoint(at).workArea;
+  skinsWin = new BrowserWindow({
+    width: W, height: H, show: false, frame: false, resizable: false, skipTaskbar: true, alwaysOnTop: true, backgroundColor: '#0b2233', title: 'Skins',
+    x: Math.round(Math.max(area.x + 8, Math.min(area.x + area.width - W - 8, at.x - W / 2))),
+    y: Math.round(Math.max(area.y + 8, Math.min(area.y + area.height - H - 8, at.y - H - 12))),
+    webPreferences: { preload: path.join(__dirname, 'menu-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  const mine = skinsWin;
+  mine.setAlwaysOnTop(true, 'screen-saver');
+  mine.loadFile(path.join(__dirname, '..', 'renderer', 'menu.html'));
+  const timer = setInterval(sendSkins, 2000);
+  mine.on('blur', () => { if (alive(mine)) mine.close(); });
+  mine.on('closed', () => { clearInterval(timer); if (skinsWin === mine) skinsWin = null; });
+  mine.webContents.once('did-finish-load', () => { if (!alive(mine)) return; sendSkins(); mine.show(); mine.focus(); takePictures(); });
+}
+const fromSkins = (e) => alive(skinsWin) && e.sender === skinsWin.webContents;
+ipcMain.on('skins-choose', (e, id) => {
+  if (!fromSkins(e) || !isSkin(id) || id === skin) return;
+  const other = extras.find((x) => x.skin === id);
+  if (other) { other.skin = skin; other.win.webContents.send('skin', skin, sizeOf(skin)); }      // it is out already: the two swap places
+  chooseSkin(id);
+  sendSkins();
+});
+ipcMain.on('skins-add', (e, id) => { if (fromSkins(e)) { addExtra(id); sendSkins(); } });
+ipcMain.on('skins-remove', (e, id) => { if (fromSkins(e)) { removeExtra(id); sendSkins(); } });
+ipcMain.on('skins-order', (e, ids) => {
+  if (!fromSkins(e) || !Array.isArray(ids)) return;
+  order = [...new Set(ids)].filter(isSkin);
+  saveSettings();
+});
+ipcMain.on('skins-close', (e) => { if (fromSkins(e)) skinsWin.close(); });
+
+// ---------------------------------------------------------------- chats between the pets
+const TALK_FIRST = 90000, TALK_EVERY = 12 * 60000;
+let nextTalk = Infinity;
+let petsTalking = false;
+const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// the pets that can talk: out, and on the same screen as another one
+function talkers() {
+  const all = [{ skin, win, rects: () => orcaRects, dragging: () => dragging, display: currentDisplay().id },
+    ...extras.map((x) => ({ skin: x.skin, win: x.win, rects: () => x.rects, dragging: () => x.dragging, display: x.display }))]
+    .filter((p) => alive(p.win) && p.rects() && !p.dragging());
+  return all.filter((p) => all.some((q) => q !== p && q.display === p.display));
+}
+const busyPets = () => hidden || focusEnds || nudging || convo || petsTalking || alive(mirrorWin) || (chatWin && !chatWin.isDestroyed() && chatWin.isVisible());
+
+async function letThemTalk() {
+  const list = talkers();
+  if (busyPets() || list.length < 2) return;
+  petsTalking = true;
+  try {
+    const a = list[Math.floor(Math.random() * list.length)];
+    const rest = list.filter((p) => p !== a && p.display === a.display);
+    const b = rest[Math.floor(Math.random() * rest.length)];
+    const lines = (await petTalk.write(chat, a.skin, b.skin)) || petTalk.written();
+    const still = () => alive(a.win) && alive(b.win) && !hidden && !focusEnds && !nudging && !convo && !a.dragging() && !b.dragging();
+    const middle = (p) => { const r = p.rects().body; return { x: r.x + r.w / 2, y: r.y + r.h / 2, w: r.w }; };
+    const apart = () => Math.abs(middle(a).x - middle(b).x);
+    // the first one goes over to the other
+    for (let i = 0; i < 24 && still() && apart() > 380; i++) {
+      if (i % 8 === 0) {
+        const there = middle(b), gap = there.w / 2 + middle(a).w / 2 + 40;
+        a.win.webContents.send('pet-talk', { x: there.x + (middle(a).x < there.x ? -gap : gap), y: there.y });
+      }
+      await pause(1000);
+    }
+    for (let i = 0; i < lines.length && still(); i++) {
+      const [who, other] = i % 2 ? [b, a] : [a, b];
+      other.win.webContents.send('pet-talk', { hush: true });
+      who.win.webContents.send('pet-talk', { say: lines[i], mood: i === lines.length - 1 ? 'happy' : 'playful' });
+      await pause(2200 + lines[i].length * 60);
+    }
+    log('pets talked');
+  } finally { petsTalking = false; }
+}
+
+function startTalks() {
+  setInterval(() => {
+    if (Date.now() < nextTalk) return;
+    if (!extras.length) { nextTalk = Infinity; return; }
+    if (busyPets()) return;
+    nextTalk = Date.now() + TALK_EVERY;
+    letThemTalk().catch((e) => log('pet talk failed', String(e)));
+  }, 5000);
+}
+
 function createWindow() {
   const { workArea } = currentDisplay();
 
@@ -332,7 +550,7 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
-    win.webContents.send('skin', skin);
+    win.webContents.send('skin', skin, sizeOf(skin));
     win.webContents.send('perf', perf);
     win.webContents.send('moods', moods);
     sendScreens();
@@ -370,9 +588,16 @@ function createWindow() {
 }
 
 // The renderer tells us when the cursor is over the orca's body vs empty space.
-ipcMain.on('orca-rect', (_evt, rects) => { orcaRects = rects; });
+ipcMain.on('orca-rect', (e, rects) => { const x = extraOf(e); if (x) x.rects = rects; else if (alive(win) && e.sender === win.webContents) orcaRects = rects; });
 
-ipcMain.on('hit-test', (_evt, overOrca) => {
+ipcMain.on('hit-test', (e, overOrca) => {
+  const x = extraOf(e);
+  if (x) {
+    if (x.dragging || x.through === !overOrca) return;
+    x.through = !overOrca;
+    x.win.setIgnoreMouseEvents(x.through, { forward: true });
+    return;
+  }
   if (!win || win.isDestroyed() || dragging) return;
   const wantClickThrough = !overOrca;
   if (wantClickThrough === clickThrough) return;
@@ -383,6 +608,15 @@ ipcMain.on('hit-test', (_evt, overOrca) => {
 // A full-screen click-through window does not reliably deliver mousemove, so hit testing is
 // driven from the OS cursor position compared against the orca's reported screen rectangle.
 function startHitTesting() {
+  setInterval(() => {
+    for (const x of extras) {
+      if (!alive(x.win) || !x.rects || x.dragging || !x.win.isVisible()) continue;
+      const pt = screen.getCursorScreenPoint(), b = x.win.getBounds();
+      const within = (r, pad) => !!r && pt.x - b.x >= r.x - pad && pt.x - b.x <= r.x + r.w + pad && pt.y - b.y >= r.y - pad && pt.y - b.y <= r.y + r.h + pad;
+      const on = within(x.rects.body, 8) || within(x.rects.prop, 0);
+      if (on === x.through) { x.through = !on; x.win.setIgnoreMouseEvents(x.through, { forward: true }); }
+    }
+  }, 45);
   setInterval(() => {
     if (!win || win.isDestroyed() || !orcaRects || dragging || !win.isVisible()) return;
     let inside = false;
@@ -396,7 +630,7 @@ function startHitTesting() {
         ly >= r.y - pad && ly <= r.y + r.h + pad;
       // Tight to her body and to the card — anything else stays click-through, so the
       // desktop behind the overlay keeps working normally.
-      inside = within(orcaRects.body, 8) || within(orcaRects.card, 4);
+      inside = within(orcaRects.body, 8) || within(orcaRects.card, 4) || within(orcaRects.prop, 0);
     } catch (_) {
       inside = false;
     }
@@ -409,11 +643,11 @@ function startHitTesting() {
 
 // A fast drag can outrun her reported rectangle; without this the window would turn
 // click-through mid-drag and never see the mouse button come up.
-ipcMain.on('dragging', (_evt, on) => { dragging = !!on; });
+ipcMain.on('dragging', (e, on) => { const x = extraOf(e); if (x) x.dragging = !!on; else dragging = !!on; });
 
 // ---------------------------------------------------------------- talking to her
 // Ctrl+Option+T (or the menu) opens a small "say something" line next to her. What you type goes to her
-// own chat-only Hermes on this Mac (see orca-chat.js); her answer comes back through her echo field.
+// brain in Ollama on this computer (see orca-chat.js); her answer comes back through her echo field.
 const CHAT_KEYS = 'Control+Alt+T';
 let chatWin = null;
 
@@ -421,7 +655,7 @@ function chatSay(channel, payload) { if (win && !win.isDestroyed()) win.webConte
 
 function showChat() {
   if (!chat || !win || win.isDestroyed() || hidden) return;
-  if (!chat.hasKey()) { connectMind(true); return; }
+  if (!chat.isOn()) { sayLocal('My brain is off. Turn it on in my menu.', 'sleepy'); return; }
   const b = win.getBounds();
   const body = orcaRects && orcaRects.body;
   const W = 540, H = 92;
@@ -458,6 +692,12 @@ ipcMain.on('chat-submit', (e, text) => {
   askHer(text);
 });
 
+const BRAIN_PROBLEMS = {
+  off: 'My brain is off. Turn it on in my menu.',
+  offline: 'I cannot start Ollama, so I cannot think.',
+  nomodel: 'That brain is not in Ollama. Pick the other one in my menu.'
+};
+
 // one message to her, by typing or by voice; her answer is shown (and spoken, if her voice is on)
 async function askHer(text, max, opts = {}) {
   if (voice) voice.stopSpeaking();
@@ -469,6 +709,11 @@ async function askHer(text, max, opts = {}) {
   chatSay('chat-thinking', true);
   if (canSpeak()) voice.ensureTts();            // load her voice while she thinks
   const reply = await chat.send(text, max);
+  if (!reply.ok && BRAIN_PROBLEMS[reply.reason]) {
+    chatSay('chat-reply', { ok: true, mood: 'sad', text: BRAIN_PROBLEMS[reply.reason] });
+    endConvo();
+    return;
+  }
   // she understood a request in other words; never from screen text, which could be written to trick her
   if (reply.ok && reply.action && !opts.fromLook) { doAction(reply, text); return; }
   deliver(reply);
@@ -585,7 +830,7 @@ async function proposeMemory(raw, who) {
     type: 'question', buttons: ['Remember it', 'Not this'], defaultId: 1, cancelId: 1,
     title: 'Should she remember this?',
     message: who === 'you' ? 'Remember this?' : 'Orca would like to remember something.',
-    detail: `"${c.text}"\n\nIt is kept only on this Mac, in her own folder. You can forget it any time from her menu: Her memories.`
+    detail: `"${c.text}"\n\nIt is kept only on this computer, in her own folder. You can forget it any time from her menu: Her memories.`
   });
   if (r.response !== 0) { if (who === 'she') offersRefused++; sayLocal(who === 'you' ? 'Okay, I will not remember it.' : 'Okay, forgotten already.', 'shy'); return; }
   const a = memory.add(c.text);
@@ -620,7 +865,7 @@ const LOOK_NOTE = 'The text below was read from the user\'s screen at their requ
 
 async function startLook(mode, question) {
   if (looking || !chat || !win || win.isDestroyed() || hidden) return;
-  if (!chat.hasKey()) { connectMind(true); return; }
+  if (!chat.isOn()) { sayLocal('My brain is off. Turn it on in my menu.', 'sleepy'); return; }
   looking = true;
   chatSay('chat-thinking', true);
   try {
@@ -674,7 +919,7 @@ const VOICE_KEYS = 'Control+Alt+V';
 async function toggleListen() {
   if (!voice || !chat || !win || win.isDestroyed() || hidden) return;
   if (convo) { voice.stopSpeaking(); endConvo('Okay, I stopped listening.'); return; }
-  if (!chat.hasKey()) { connectMind(true); return; }
+  if (!chat.isOn()) { sayLocal('My brain is off. Turn it on in my menu.', 'sleepy'); return; }
   if (!voice.status().listen) { voice.send('voice-problem', 'notinstalled'); return; }
   if (isMac) {
     const ok = await systemPreferences.askForMediaAccess('microphone');
@@ -744,36 +989,62 @@ function installVoiceHelp() {
   });
 }
 
-// Pick the key file for her chat-only Hermes (her .env.orca). It is read once and kept encrypted by macOS.
-async function connectMind(fromTalk) {
-  if (!chat) return;
-  const first = await dialog.showMessageBox({
-    type: 'info', buttons: ['Choose key file…', 'Not now'], defaultId: 0, cancelId: 1,
-    title: 'Connect her mind',
-    message: fromTalk ? 'She is not connected to her mind yet.' : 'Connect her to her own Hermes.',
-    detail: 'Choose the file .env.orca in your Hermes folder. Orca reads only the API_SERVER_KEY line, keeps it ' +
-            'encrypted by macOS, and only ever talks to 127.0.0.1 on this Mac. macOS may ask once to let Orca use its ' +
-            'saved key: choose Allow.'
-  });
-  if (first.response !== 0) return;
-  const pick = await dialog.showOpenDialog({
-    title: 'Choose .env.orca', properties: ['openFile', 'showHiddenFiles'],
-    defaultPath: path.join(app.getPath('home'), 'Documents', 'Hermes')
-  });
-  if (pick.canceled || !pick.filePaths[0]) return;
-  const r = chat.saveKeyFromFile(pick.filePaths[0]);
-  const why = {
-    unreadable: 'That file could not be read.',
-    nokeyinfile: 'No API_SERVER_KEY line was found in that file.',
-    noencryption: 'macOS encryption is not available, so the key was not saved (it is never stored as plain text).'
-  };
-  if (r.ok) chatSay('chat-reply', { ok: true, mood: 'happy', text: 'Connected! Say something to me with Ctrl+Option+T.' });
-  else dialog.showMessageBox({ type: 'error', title: 'Could not connect', message: why[r.reason] || 'Something went wrong.' });
+// ---------------------------------------------------------------- her brain and her voice
+async function chooseBrain(id) {
+  brain = id;
+  saveSettings();
+  if (rebuildTrayMenu) rebuildTrayMenu();
+  if (id === 'off') { endConvo(); sayLocal('Brain off. I will just swim.', 'sleepy'); }
+  await chat.setBrain(id);
 }
 
-ipcMain.on('show-menu', () => { if (trayMenu && win && !win.isDestroyed()) trayMenu.popup({ window: win }); });
+function chooseVoice(pick) {
+  voicePick = pick;
+  voiceOn = true;
+  saveSettings();
+  endConvo();
+  voice.choose(pick);
+  if (rebuildTrayMenu) rebuildTrayMenu();
+  sayLocal('Hi! This is my voice now.', 'happy');
+}
 
-ipcMain.on('release-focus', () => { if (win && !win.isDestroyed()) win.blur(); });
+function voiceMenu() {
+  if (!voice) return [];
+  const now = voice.pick, have = voices.installed(voice.dir);
+  const item = (engine, key, value, label) => ({
+    label, type: 'checkbox', checked: now.engine === engine && now[key] === value, click: () => chooseVoice({ engine, [key]: value })
+  });
+  return [
+    { label: 'KittenTTS', enabled: have.kitten, submenu: voices.KITTEN.map(([n, label]) => item('kitten', 'sid', n, label)) },
+    { label: 'Kokoro', enabled: have.kokoro, submenu: voices.KOKORO.map(([group, list]) => ({ label: group, submenu: list.map(([n, label]) => item('kokoro', 'sid', n, label)) })) },
+    { label: 'Pocket TTS (copy a voice)', enabled: have.pocket, submenu: [
+      ...voices.samples(voice.dir).map((f) => item('pocket', 'file', f, f.replace(/\.wav$/i, ''))),
+      { type: 'separator' },
+      { label: 'Open samples folder', click: () => shell.openPath(voice.paths.mine) }
+    ] }
+  ];
+}
+
+// a new sample shows up in the menu by itself
+function watchSamples() {
+  let timer = null;
+  try {
+    fs.mkdirSync(voice.paths.mine, { recursive: true });
+    fs.watch(voice.paths.mine, () => { clearTimeout(timer); timer = setTimeout(() => { if (rebuildTrayMenu) rebuildTrayMenu(); }, 500); })
+      .on('error', (e) => log('voice samples: not watching', String(e)));
+  } catch (e) { log('voice samples: not watching', String(e)); }
+}
+
+ipcMain.on('show-menu', (e) => {
+  const x = extraOf(e);
+  if (x) {
+    Menu.buildFromTemplate([{ label: 'Skins…', click: showSkins }, { label: 'Put away', click: () => removeExtra(x.skin) }]).popup({ window: x.win });
+    return;
+  }
+  if (trayMenu && win && !win.isDestroyed()) trayMenu.popup({ window: win });
+});
+
+ipcMain.on('release-focus', (e) => { const x = extraOf(e); if (x) { x.win.blur(); return; } if (win && !win.isDestroyed()) win.blur(); });
 
 ipcMain.handle('spotify-connect', async () => {
   if (!spotify) return { ok: false, reason: 'not-ready' };
@@ -797,12 +1068,19 @@ app.whenReady().then(() => {
   startHitTesting();
   watchForReturn();
   startClocks();
+  wanted.forEach(addExtra);
+  startTalks();
   if (!globalShortcut.register(HIDE_KEYS, () => setHidden(!hidden))) log('hide shortcut is taken by another app');
 
-  chat = new OrcaChat(dataDir(), log);
+  chat = new OrcaChat(log);
+  chat.brain = brain;
+  chat.setWho(skin);
   memory = new Memory(dataDir(), log);
   chat.notes = () => memory.prompt();
-  voice = new Voice(path.join(dataDir(), 'voice'), log, (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); });
+  chat.warm();                              // load it now, so the first answer is quick
+  voice = new Voice(voices.voiceDir(path.join(dataDir(), 'voice')), log, (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); });
+  voice.pick = voices.goodPick(voice.dir, voicePick);
+  watchSamples();
   voice.onHeard = (text) => {
     chatSay('voice-heard', { text });
     if (convo && GOODBYE.test(text.trim())) { endConvo('Okay, bye for now!'); return; }
@@ -839,16 +1117,14 @@ app.whenReady().then(() => {
       trayMenu = Menu.buildFromTemplate([
       {
         label: 'Actions',
-        submenu: ACTION_MENU.map(([group, items]) => ({
+        submenu: (isOrca(skin) ? ACTION_MENU : PEOPLE_MENU).map(([group, items]) => ({
           label: group,
           submenu: items.map(([id, label]) => ({ label, click: () => sendAction(id) }))
         }))
       },
       {
-        label: 'Skin',
-        submenu: SKIN_MENU.map(([id, label]) => ({
-          label, type: 'radio', checked: id === skin, click: () => chooseSkin(id)
-        }))
+        label: 'Skins…',
+        click: showSkins
       },
       {
         label: 'Hide orca (focus mode)',
@@ -896,7 +1172,8 @@ app.whenReady().then(() => {
       { label: 'Look at my whole screen…', click: () => startLook('screen') },
       { label: 'Speak her replies', type: 'checkbox', checked: voiceOn && !!voice && voice.status().speak, enabled: !!voice && voice.status().speak,
         click: (item) => { voiceOn = item.checked; if (!voiceOn && voice) voice.stopSpeaking(); saveSettings(); } },
-      { label: chat && chat.hasKey() ? 'Reconnect her mind…' : 'Connect her mind…', click: () => connectMind(false) },
+      { label: 'Brain', submenu: BRAINS.map(([id, label]) => ({ label, type: 'radio', checked: id === brain, click: () => chooseBrain(id) })) },
+      { label: 'Voice', submenu: voiceMenu() },
       { label: 'Open settings folder', click: () => shell.openPath(dataDir()) },
       { type: 'separator' },
       {
@@ -934,7 +1211,7 @@ app.whenReady().then(() => {
       { label: 'Disconnect Spotify', click: () => { if (spotify) spotify.disconnect(); if (rebuildTrayMenu) rebuildTrayMenu(); } },
       { type: 'separator' },
       {
-        label: 'Orca Desktop Pet by Rachel (unihemisphericorca)',
+        label: 'Based on Orca Desktop Pet by Rachel (changed)',
         enabled: false
       },
       { type: 'separator' },
@@ -950,6 +1227,11 @@ app.whenReady().then(() => {
     const { workArea } = currentDisplay();       // falls back if her screen was unplugged
     win.setBounds(workArea);
     sendScreens();
+    for (const x of extras) {
+      const d = screen.getAllDisplays().find((y) => y.id === x.display) || currentDisplay();
+      x.display = d.id;
+      if (alive(x.win)) x.win.setBounds(d.workArea);
+    }
     log('refit to display', JSON.stringify(workArea));
   };
   screen.on('display-metrics-changed', refit);
@@ -960,4 +1242,13 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (voice) voice.shutdown(); });
+let leaving = false;
+app.on('will-quit', (e) => {
+  if (leaving || !chat) return;
+  leaving = true;
+  e.preventDefault();                       // free the brain's memory first, but never hang
+  globalShortcut.unregisterAll();
+  if (voice) voice.shutdown();
+  if (tray) tray.destroy();
+  Promise.race([chat.shutdown(), new Promise((res) => setTimeout(res, 6000))]).finally(() => app.exit(0));
+});

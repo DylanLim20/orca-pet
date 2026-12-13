@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('pet', {
-  onSkin: (cb) => ipcRenderer.on('skin', (_e, name) => cb(name)),
+  onSkin: (cb) => ipcRenderer.on('skin', (_e, name, size) => cb(name, size)),
+  resized: (skin, size) => ipcRenderer.send('resized', skin, size),
   reportRect: (r) => ipcRenderer.send('orca-rect', r),
   hitTest: (overOrca) => ipcRenderer.send('hit-test', overOrca),
   releaseFocus: () => ipcRenderer.send('release-focus'),
@@ -36,6 +37,8 @@ contextBridge.exposeInMainWorld('pet', {
     onHeard: (cb) => ipcRenderer.on('voice-heard', (_e, h) => cb(h)),
     onProblem: (cb) => ipcRenderer.on('voice-problem', (_e, why) => cb(why))
   },
+  onPetTalk: (cb) => ipcRenderer.on('pet-talk', (_e, m) => cb(m)),
+  pictures: (all) => ipcRenderer.send('pictures', all),
   onPaused: (cb) => ipcRenderer.on('paused', (_e, on) => cb(on)),
   spotify: {
     connect: () => ipcRenderer.invoke('spotify-connect'),

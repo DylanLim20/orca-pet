@@ -23,7 +23,8 @@ Using the project or its idea? Please credit:
 | [NeMo Parakeet TDT 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA (CC-BY-4.0), packaged by k2-fsa | Her listening (speech to text) |
 | [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) | Knows when you stop talking |
 | English word list from [Kokoro](https://github.com/hexgrad/kokoro) / misaki (Apache-2.0) | `assets/voice/lexicon-us-en.txt.gz`, how her voice pronounces words |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research | The chat-only brain she talks through (separate, runs in Docker on your Mac) |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) by Nous Research | The brain of the original; not used in this copy |
+| [Ollama](https://ollama.com) (MIT) and [Qwen3](https://huggingface.co/Qwen) by Alibaba (Apache-2.0) | The chat in this copy (separate, you install them yourself) |
 | [Spotify Web API](https://developer.spotify.com) | Optional music card (not endorsed by Spotify) |
 
 Thank you to everyone who builds and shares these.

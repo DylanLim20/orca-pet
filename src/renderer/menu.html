@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Skins</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self' file:">
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.4 "Segoe UI", -apple-system, system-ui, sans-serif; color: #e8f6fb; background: #0b2233; }
+  main { height: 100%; display: flex; flex-direction: column; }
+  /* the top bar moves the window, the pets scroll under it */
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; -webkit-app-region: drag; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  #count { margin-left: auto; color: #9fc4d2; font-variant-numeric: tabular-nums; }
+  button { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #7fe0ff; outline-offset: 2px; }
+  #close { -webkit-app-region: no-drag; width: 28px; height: 28px; border-radius: 8px; font-size: 18px; line-height: 1; }
+  #close:hover { background: #16384c; }
+  #tiles { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; display: grid; grid-template-columns: repeat(3, 1fr); align-content: start; gap: 8px; padding: 2px 4px 2px 14px; }
+  #tiles::-webkit-scrollbar { width: 10px; }
+  #tiles::-webkit-scrollbar-thumb { border: 3px solid #0b2233; border-radius: 5px; background: #2b7196; }
+  .tile { position: relative; height: 124px; border-radius: 10px; background: #103048; border: 2px solid transparent; }
+  .tile:hover { background: #153b57; }
+  .tile.lifted { z-index: 2; background: #1a4767; box-shadow: 0 8px 20px rgba(0, 10, 20, .55); }
+  .tile.lifted, .tile.lifted * { cursor: grabbing; }
+  .tile.main { border-color: #7fe0ff; }
+  .tile.out { border-color: #3f7f9c; }
+  .pick { width: 100%; height: 100%; padding: 8px 4px 6px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+  .pick img { width: 100%; height: 62px; object-fit: contain; margin: auto 0; }
+  .pick small { height: 17px; color: #9fc4d2; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .more { position: absolute; right: 5px; top: 5px; width: 26px; height: 26px; border-radius: 50%; background: #1f5470; font-size: 17px; line-height: 1; }
+  .more:hover { background: #2b7196; }
+  .more:disabled { opacity: .35; cursor: default; }
+  .more:disabled:hover { background: #1f5470; }
+  #brain { display: flex; justify-content: space-between; padding: 10px 14px 12px; }
+  #brain span:last-child { color: #9fc4d2; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Skins</h1><span id="count"></span><button id="close" aria-label="Close">×</button></header>
+  <div id="tiles"></div>
+  <div id="brain"><span>AI brain</span><span id="brainUse"></span></div>
+</main>
+<script src="menu.js"></script>
+</body>
+</html>

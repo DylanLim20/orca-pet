@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { nativeImage } = require('electron');
-const { appWindows } = require('./windows');
+const { appWindows, winTool, isWin } = require('./windows');
 const { readText } = require('./ocr');
 const { guardedWindow, redact } = require('./guard');
 
@@ -14,6 +14,12 @@ const MAX_TEXT = 3500;      // how much text is passed on
 
 function shot(args, file) {
   return new Promise((resolve, reject) => execFile('/usr/sbin/screencapture', ['-x', '-o', ...args, file], { timeout: 15000 }, (e) => (e ? reject(e) : resolve())));
+}
+
+// one window, or on Windows the screen the mouse is on
+function picture(mode, front, file) {
+  if (isWin) return winTool(mode === 'window' ? ['window', String(front.id), file] : ['screen', file]);
+  return shot(mode === 'window' ? ['-l', String(front.id)] : [], file);
 }
 
 // mode: 'window' (the one you were just using) or 'screen' (everything)
@@ -29,12 +35,13 @@ async function look(mode, ownPid) {
     const g = wins.map((w) => [w, guardedWindow(w)]).find(([, why]) => why === 'password manager' || why === 'private window');
     if (g) return refuse('guarded-screen', g[1]);
   }
+  const noPicture = isWin ? 'failed' : 'nopermission';      // Windows has no permission to ask for; some apps just refuse
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-look-'));
   fs.chmodSync(dir, 0o700);
   const file = path.join(dir, 'look.png');
   try {
-    try { await shot(mode === 'window' ? ['-l', String(front.id)] : [], file); } catch (_) { return refuse('nopermission'); }
-    if (!fs.existsSync(file) || fs.statSync(file).size < 1000) return refuse('nopermission');
+    try { await picture(mode, front, file); } catch (_) { return refuse(noPicture); }
+    if (!fs.existsSync(file) || fs.statSync(file).size < 1000) return refuse(noPicture);
     const img = nativeImage.createFromPath(file);
     const size = img.getSize();
     const preview = img.resize({ width: Math.min(size.width, 900) }).toDataURL();
@@ -44,7 +51,7 @@ async function look(mode, ownPid) {
     let text = r.text.replace(/\n{3,}/g, '\n\n').trim();
     const cut = text.length > MAX_TEXT;
     if (cut) text = text.slice(0, MAX_TEXT).replace(/\s\S*$/, '') + ' …';
-    return { ok: true, source: mode === 'window' ? `${front.owner}${front.name ? ' – ' + front.name.slice(0, 60) : ''}` : 'Your whole screen', preview, text, hidden: r.hidden, cut };
+    return { ok: true, source: mode === 'window' ? `${front.owner}${front.name ? ' – ' + front.name.slice(0, 60) : ''}` : isWin ? 'The screen your mouse is on' : 'Your whole screen', preview, text, hidden: r.hidden, cut };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });       // the picture is gone as soon as it is read
   }

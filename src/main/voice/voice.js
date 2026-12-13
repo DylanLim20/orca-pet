@@ -4,7 +4,7 @@
 const path = require('path');
 const { Worker } = require('worker_threads');
 const fs = require('fs');
-const { paths, status, SPEAKER, SPEED } = require('./files');
+const { paths, status, SPEED, DEFAULT_PICK } = require('./files');
 const { speakable } = require('./speakable');
 
 const LISTEN_PATIENCE_MS = 12000;     // gives up if you say nothing
@@ -29,6 +29,7 @@ class Voice {
   constructor(dir, log, send) {
     this.dir = dir; this.log = log; this.send = send;     // send(channel, payload) goes to the pet window
     this.paths = paths(dir);
+    this.pick = DEFAULT_PICK;                               // which voice she speaks with
     this.tts = null; this.asr = null;
     this.pending = new Map(); this.nextId = 1;
     this.speechEpoch = 0;
@@ -36,41 +37,54 @@ class Voice {
     this.onHeard = null;                                    // set by main: called with the words you said
   }
 
-  status() { return status(this.dir); }
+  status() { return status(this.dir, this.pick); }
+
+  // another voice: the old one is closed, the new one loads when she next speaks
+  choose(pick) {
+    this.stopSpeaking();
+    this.pick = pick;
+    this.words = null;
+    if (this.tts) { const old = this.tts; this.tts = null; old.terminate(); }
+  }
 
   // is this word in her pronunciation list? (read once)
   known(word) {
+    if (this.pick.engine === 'pocket') return true;         // it reads any word
     if (!this.words) {
-      try { this.words = new Set(fs.readFileSync(this.paths.tts.lexicon, 'utf8').split('\n').map((l) => l.slice(0, l.indexOf(' ')).toLowerCase())); }
+      try { this.words = new Set(fs.readFileSync((this.pick.engine === 'kokoro' ? this.paths.kokoro : this.paths.tts).lexicon, 'utf8').split('\n').map((l) => l.slice(0, l.indexOf(' ')).toLowerCase())); }
       catch (_) { return true; }
     }
     return this.words.has(word);
   }
 
   worker(file, data) {
-    const w = new Worker(path.join(__dirname, file), { workerData: { paths: this.paths, speaker: SPEAKER, speed: SPEED, ...data } });
+    const w = new Worker(path.join(__dirname, file), { workerData: { paths: this.paths, pick: this.pick, speed: SPEED[this.pick.engine], ...data } });
     w.on('error', (e) => { this.log('voice worker error', file, e && e.message); });
     return w;
   }
 
   ensureTts() {
     if (this.tts) return this.tts;
-    this.tts = this.worker('tts-worker.js');
-    this.tts.on('message', (m) => {
+    const w = this.tts = this.worker('tts-worker.js');
+    w.on('message', (m) => {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
       if (m.error) p.reject(new Error(m.error)); else p.resolve(m);
     });
-    this.tts.on('exit', () => { this.tts = null; for (const p of this.pending.values()) p.reject(new Error('voice stopped')); this.pending.clear(); });
-    return this.tts;
+    w.on('exit', () => {
+      if (this.tts === w) this.tts = null;
+      for (const [id, p] of this.pending) if (p.by === w) { this.pending.delete(id); p.reject(new Error('voice stopped')); }
+    });
+    return w;
   }
 
   make(text) {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject });
-      this.ensureTts().postMessage({ id, text });
+      const by = this.ensureTts();
+      this.pending.set(id, { resolve, reject, by });
+      by.postMessage({ id, text });
     });
   }
 
@@ -82,7 +96,7 @@ class Voice {
     const parts = sentences(text);
     for (let i = 0; i < parts.length; i++) {
       let m;
-      try { m = await this.make(speakable(parts[i], (w) => this.known(w))); } catch (e) { this.log('voice: speak failed', e.message); return i > 0; }
+      try { m = await this.make(speakable(parts[i], (w) => this.known(w))); } catch (e) { this.log('voice: speak failed', e.message); return i > 0 || epoch !== this.speechEpoch; }
       if (epoch !== this.speechEpoch) return true;           // she was interrupted
       this.send('voice-chunk', { epoch, samples: m.samples, rate: m.rate, last: i === parts.length - 1, text: parts[i], mood });
     }
